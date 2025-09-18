@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "telegram-attendance-bot",
+  "name": "project-166d455c",
   "compatibility_date": "2025-09-18",
   "pages_build_output_dir": "./dist",
   "compatibility_flags": [
@@ -10,7 +10,7 @@
     {
       "binding": "DB",
       "database_name": "attendance-bot-production",
-      "database_id": "535dae44-7476-4bf8-9015-c53954193527"
+      "database_id": "2d52bee0-19f8-4f36-add3-134ad0e1953e"
     }
   ]
 }
