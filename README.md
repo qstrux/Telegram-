@@ -6,10 +6,10 @@
 - **特性**: 专业级功能、多语言支持、灵活设置、可视化管理、企业级安全
 
 ## 🌐 项目URL
-- **开发环境**: https://3000-ibjhpgd3kdh2pxf22zf7w-6532622b.e2b.dev
-- **管理面板**: https://3000-ibjhpgd3kdh2pxf22zf7w-6532622b.e2b.dev/admin
-- **健康检查**: https://3000-ibjhpgd3kdh2pxf22zf7w-6532622b.e2b.dev/api/health
-- **Webhook端点**: https://3000-ibjhpgd3kdh2pxf22zf7w-6532622b.e2b.dev/api/webhook
+- **生产环境**: https://project-166d455c-new.pages.dev
+- **特定部署**: https://20199362.project-166d455c-new.pages.dev
+- **Webhook端点**: https://project-166d455c-new.pages.dev/webhook
+- **项目名称**: project-166d455c-new
 
 ## 🗄️ 数据架构
 - **数据模型**: 
@@ -116,12 +116,13 @@
 - **专业性**: 完整的考勤管理解决方案
 
 ## 🚀 部署状态
-- **平台**: Cloudflare Pages
-- **状态**: ✅ 开发环境完整运行
-- **数据库**: ✅ 增强版D1数据库已配置
-- **管理面板**: ✅ Web管理界面已部署
-- **API接口**: ✅ 完整RESTful API
-- **最后更新**: 2025-09-18
+- **平台**: Cloudflare Pages  
+- **状态**: ✅ 生产环境运行正常
+- **项目名称**: project-166d455c-new
+- **数据库**: ✅ D1数据库 (2d52bee0-19f8-4f36-add3-134ad0e1953e)
+- **Webhook**: ✅ 已配置到新部署URL
+- **Telegram Bot**: ✅ @ClockInManagerBot (8360300306)
+- **最后部署**: 2025-09-18 23:39
 
 ## 🔧 环境配置
 
