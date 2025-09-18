@@ -10,7 +10,7 @@
     {
       "binding": "DB",
       "database_name": "attendance-bot-production",
-      "database_id": "production-database-will-be-created-later"
+      "database_id": "535dae44-7476-4bf8-9015-c53954193527"
     }
   ]
 }
