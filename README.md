@@ -8,7 +8,7 @@
 ## 🌐 项目URL
 - **生产环境**: https://project-166d455c-new.pages.dev
 - **特定部署**: https://20199362.project-166d455c-new.pages.dev
-- **Webhook端点**: https://project-166d455c-new.pages.dev/webhook
+- **Webhook端点**: https://project-166d455c-new.pages.dev/api/webhook
 - **项目名称**: project-166d455c-new
 
 ## 🗄️ 数据架构
@@ -120,7 +120,7 @@
 - **状态**: ✅ 生产环境运行正常
 - **项目名称**: project-166d455c-new
 - **数据库**: ✅ D1数据库 (2d52bee0-19f8-4f36-add3-134ad0e1953e)
-- **Webhook**: ✅ 已配置到新部署URL
+- **Webhook**: ✅ 已修正到 /api/webhook 端点
 - **Telegram Bot**: ✅ @ClockInManagerBot (8360300306)
 - **最后部署**: 2025-09-18 23:39
 
