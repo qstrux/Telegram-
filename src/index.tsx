@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
+import { getLanguage, formatMessage } from './languages'
 
 // 定义环境绑定类型
 type Bindings = {
@@ -17,13 +18,30 @@ interface TelegramUpdate {
       username?: string
       first_name: string
       last_name?: string
+      language_code?: string
     }
     chat: {
       id: number
       type: string
+      title?: string
     }
     text?: string
     date: number
+  }
+  my_chat_member?: {
+    chat: {
+      id: number
+      type: string
+      title?: string
+    }
+    from: {
+      id: number
+      username?: string
+      first_name: string
+    }
+    date: number
+    old_chat_member: any
+    new_chat_member: any
   }
 }
 
@@ -38,6 +56,12 @@ app.post('/api/webhook', async (c) => {
     const update: TelegramUpdate = await c.req.json()
     const { env } = c
 
+    // 处理群组成员变更（机器人被添加到群组）
+    if (update.my_chat_member) {
+      await handleChatMemberUpdate(env.DB, update.my_chat_member)
+      return c.json({ status: 'ok' })
+    }
+
     if (!update.message) {
       return c.json({ status: 'ok' })
     }
@@ -46,34 +70,38 @@ app.post('/api/webhook', async (c) => {
     const userId = message.from.id.toString()
     const username = message.from.username || ''
     const fullName = `${message.from.first_name}${message.from.last_name ? ' ' + message.from.last_name : ''}`
-    const chatId = message.chat.id
+    const chatId = message.chat.id.toString()
+    const chatType = message.chat.type
     const text = message.text || ''
+    const userLang = message.from.language_code || 'zh'
 
-    console.log(`收到消息: ${text} from ${fullName} (${userId})`)
+    console.log(`收到消息: ${text} from ${fullName} (${userId}) in ${chatType}`)
 
-    // 处理不同的命令
-    let responseText = ''
-    
-    if (text === '/start') {
-      responseText = await handleStartCommand(env.DB, userId, username, fullName)
-    } else if (text === '/上班' || text === '上班') {
-      responseText = await handleClockIn(env.DB, userId)
-    } else if (text === '/下班' || text === '下班') {
-      responseText = await handleClockOut(env.DB, userId)
-    } else if (text === '/查询' || text === '查询') {
-      responseText = await handleQueryRecords(env.DB, userId)
-    } else if (text.startsWith('/添加员工') && await isAdmin(env.DB, userId)) {
-      responseText = await handleAddEmployee(env.DB, text)
-    } else if (text === '/统计' && await isAdmin(env.DB, userId)) {
-      responseText = await handleStatistics(env.DB)
-    } else if (text === '/帮助' || text === '/help') {
-      responseText = getHelpText(await isAdmin(env.DB, userId))
-    } else {
-      responseText = '请使用正确的命令。发送 /帮助 查看所有可用命令。'
+    // 私聊处理
+    if (chatType === 'private') {
+      const responseText = await handlePrivateMessage(env.DB, env.BOT_TOKEN, userId, username, fullName, text, userLang)
+      if (responseText) {
+        await sendTelegramMessage(env.BOT_TOKEN, parseInt(chatId), responseText)
+      }
+      return c.json({ status: 'ok' })
     }
 
-    // 发送回复消息
-    await sendTelegramMessage(env.BOT_TOKEN, chatId, responseText)
+    // 群组处理
+    if (chatType === 'group' || chatType === 'supergroup') {
+      // 检查群组是否符合要求
+      const memberCount = await getGroupMemberCount(env.BOT_TOKEN, chatId)
+      if (memberCount < 10) {
+        await sendTelegramMessage(env.BOT_TOKEN, parseInt(chatId), 
+          '⚠️ 群组人数不足10人，机器人将退出群组。请确保群组人数大于10人后重新邀请机器人。')
+        await leaveGroup(env.BOT_TOKEN, chatId)
+        return c.json({ status: 'ok' })
+      }
+
+      const responseText = await handleGroupMessage(env.DB, env.BOT_TOKEN, chatId, message.chat.title || '', userId, username, fullName, text, userLang)
+      if (responseText) {
+        await sendTelegramMessage(env.BOT_TOKEN, parseInt(chatId), responseText)
+      }
+    }
     
     return c.json({ status: 'ok' })
   } catch (error) {
@@ -82,322 +110,764 @@ app.post('/api/webhook', async (c) => {
   }
 })
 
-// 处理开始命令
-async function handleStartCommand(db: D1Database, userId: string, username: string, fullName: string): Promise<string> {
-  try {
-    // 检查用户是否已存在
-    const existingUser = await db
-      .prepare('SELECT * FROM employees WHERE telegram_id = ?')
-      .bind(userId)
-      .first()
-
-    if (existingUser) {
-      return `欢迎回来，${existingUser.name}！\n\n你已经在系统中了。使用以下命令进行打卡：\n• 上班 - 打卡上班\n• 下班 - 打卡下班\n• 查询 - 查看今天的打卡记录\n• /帮助 - 查看所有命令`
-    }
-
-    // 新用户需要管理员添加
-    return `欢迎使用考勤打卡系统！\n\n你还不在员工列表中，请联系管理员将你添加到系统中。\n\n管理员可以使用以下命令添加你：\n/添加员工 ${userId} ${fullName} 部门名称\n\n你的Telegram ID: ${userId}`
-  } catch (error) {
-    console.error('处理开始命令错误:', error)
-    return '系统错误，请稍后再试。'
-  }
+// 处理群组成员变更
+async function handleChatMemberUpdate(db: D1Database, memberUpdate: any): Promise<void> {
+  const chatId = memberUpdate.chat.id.toString()
+  const chatTitle = memberUpdate.chat.title || '未命名群组'
+  
+  // 初始化群组设置
+  await db
+    .prepare(`INSERT OR IGNORE INTO group_settings (chat_id, chat_title) VALUES (?, ?)`)
+    .bind(chatId, chatTitle)
+    .run()
 }
 
-// 处理上班打卡
-async function handleClockIn(db: D1Database, userId: string): Promise<string> {
-  try {
-    // 检查用户是否存在且激活
-    const employee = await db
-      .prepare('SELECT * FROM employees WHERE telegram_id = ? AND is_active = TRUE')
-      .bind(userId)
-      .first()
+// 处理私聊消息
+async function handlePrivateMessage(
+  db: D1Database, 
+  botToken: string,
+  userId: string, 
+  username: string, 
+  fullName: string, 
+  text: string, 
+  userLang: string
+): Promise<string> {
+  const lang = getLanguage(userLang.startsWith('zh') ? 'zh' : userLang)
+  
+  if (text === '/start') {
+    return lang.welcome
+  }
+  
+  if (text === '/manual_zh') {
+    return getManualText('zh')
+  }
+  
+  if (text === '/manual_en') {
+    return getManualText('en')
+  }
+  
+  if (text === '/manual_vi') {
+    return getManualText('vi')
+  }
+  
+  if (lang.commands.help.some(cmd => text.toLowerCase().includes(cmd.toLowerCase()))) {
+    return lang.help.title + '\n\n' + lang.help.basic_commands + '\n\n' + lang.help.punch_methods + '\n\n' + lang.help.examples
+  }
+  
+  return '请在群组中使用机器人进行打卡。私聊仅用于获取帮助信息。\n\n发送 /manual_zh 查看中文使用手册'
+}
 
-    if (!employee) {
-      return '你还没有被添加到系统中或账户已被禁用。请联系管理员。'
-    }
-
-    // 检查今天是否已经上班打卡
-    const today = new Date().toISOString().split('T')[0]
-    const existingClockIn = await db
-      .prepare('SELECT * FROM attendance_records WHERE employee_id = ? AND record_type = "clock_in" AND DATE(recorded_at) = ?')
-      .bind(employee.id, today)
-      .first()
-
-    if (existingClockIn) {
-      const clockInTime = new Date(existingClockIn.recorded_at as string).toLocaleTimeString('zh-CN')
-      return `你今天已经打过上班卡了！\n上班时间: ${clockInTime}`
-    }
-
-    // 记录上班打卡
-    const now = new Date().toISOString()
+// 处理群组消息
+async function handleGroupMessage(
+  db: D1Database,
+  botToken: string, 
+  chatId: string,
+  chatTitle: string,
+  userId: string,
+  username: string, 
+  fullName: string,
+  text: string,
+  userLang: string
+): Promise<string> {
+  // 确保群组设置存在
+  await initializeGroupIfNeeded(db, chatId, chatTitle)
+  
+  // 确保用户在群组成员中
+  await ensureGroupMember(db, chatId, userId, username, fullName, userLang)
+  
+  // 获取用户语言偏好
+  const member = await db
+    .prepare('SELECT language_code FROM group_members WHERE chat_id = ? AND user_id = ?')
+    .bind(chatId, userId)
+    .first()
+  
+  const langCode = member?.language_code || (userLang.startsWith('zh') ? 'zh' : userLang)
+  const lang = getLanguage(langCode)
+  
+  // 处理语言切换命令
+  if (text === '!en') {
     await db
-      .prepare('INSERT INTO attendance_records (employee_id, record_type, recorded_at) VALUES (?, ?, ?)')
-      .bind(employee.id, 'clock_in', now)
+      .prepare('UPDATE group_members SET language_code = ? WHERE chat_id = ? AND user_id = ?')
+      .bind('en', chatId, userId)
       .run()
-
-    const clockInTime = new Date().toLocaleTimeString('zh-CN')
-    return `✅ 上班打卡成功！\n\n员工: ${employee.name}\n时间: ${clockInTime}\n日期: ${today}`
-  } catch (error) {
-    console.error('上班打卡错误:', error)
-    return '打卡失败，请稍后再试。'
+    return '✅ Language switched to English'
   }
-}
-
-// 处理下班打卡
-async function handleClockOut(db: D1Database, userId: string): Promise<string> {
-  try {
-    const employee = await db
-      .prepare('SELECT * FROM employees WHERE telegram_id = ? AND is_active = TRUE')
-      .bind(userId)
-      .first()
-
-    if (!employee) {
-      return '你还没有被添加到系统中或账户已被禁用。请联系管理员。'
-    }
-
-    const today = new Date().toISOString().split('T')[0]
-    
-    // 检查今天是否已经上班打卡
-    const clockInRecord = await db
-      .prepare('SELECT * FROM attendance_records WHERE employee_id = ? AND record_type = "clock_in" AND DATE(recorded_at) = ?')
-      .bind(employee.id, today)
-      .first()
-
-    if (!clockInRecord) {
-      return '请先进行上班打卡！'
-    }
-
-    // 检查今天是否已经下班打卡
-    const existingClockOut = await db
-      .prepare('SELECT * FROM attendance_records WHERE employee_id = ? AND record_type = "clock_out" AND DATE(recorded_at) = ?')
-      .bind(employee.id, today)
-      .first()
-
-    if (existingClockOut) {
-      const clockOutTime = new Date(existingClockOut.recorded_at as string).toLocaleTimeString('zh-CN')
-      return `你今天已经打过下班卡了！\n下班时间: ${clockOutTime}`
-    }
-
-    // 记录下班打卡
-    const now = new Date().toISOString()
+  
+  if (text === '!vi') {
     await db
-      .prepare('INSERT INTO attendance_records (employee_id, record_type, recorded_at) VALUES (?, ?, ?)')
-      .bind(employee.id, 'clock_out', now)
+      .prepare('UPDATE group_members SET language_code = ? WHERE chat_id = ? AND user_id = ?')
+      .bind('vi', chatId, userId)
       .run()
+    return '✅ Đã chuyển sang tiếng Việt'
+  }
+  
+  // 检查管理员权限
+  const isAdmin = await isGroupAdmin(db, botToken, chatId, userId)
+  
+  // 处理管理员设置命令
+  if (isAdmin && text.startsWith('设置')) {
+    return await handleAdminSettings(db, chatId, text, lang)
+  }
+  
+  if (isAdmin && text.startsWith('!limit')) {
+    return await handleActivityLimitSetting(db, chatId, text, lang)
+  }
+  
+  if (isAdmin && text.startsWith('!time')) {
+    return await handleActivityTimeSetting(db, chatId, text, lang)
+  }
+  
+  if (text === '键盘' && isAdmin) {
+    await sendKeyboard(botToken, chatId, langCode)
+    return ''
+  }
+  
+  // 处理打卡命令
+  return await handleAttendanceCommand(db, chatId, userId, text, lang)
+}
 
-    // 计算工作时长
-    const clockInTime = new Date(clockInRecord.recorded_at as string)
-    const clockOutTime = new Date()
-    const workHours = ((clockOutTime.getTime() - clockInTime.getTime()) / (1000 * 60 * 60)).toFixed(1)
-
-    return `✅ 下班打卡成功！\n\n员工: ${employee.name}\n下班时间: ${clockOutTime.toLocaleTimeString('zh-CN')}\n今日工作时长: ${workHours} 小时`
-  } catch (error) {
-    console.error('下班打卡错误:', error)
-    return '打卡失败，请稍后再试。'
+// 初始化群组设置
+async function initializeGroupIfNeeded(db: D1Database, chatId: string, chatTitle: string): Promise<void> {
+  const existing = await db
+    .prepare('SELECT id FROM group_settings WHERE chat_id = ?')
+    .bind(chatId)
+    .first()
+  
+  if (!existing) {
+    await db
+      .prepare(`INSERT INTO group_settings (chat_id, chat_title) VALUES (?, ?)`)
+      .bind(chatId, chatTitle)
+      .run()
   }
 }
 
-// 查询打卡记录
-async function handleQueryRecords(db: D1Database, userId: string): Promise<string> {
-  try {
-    const employee = await db
-      .prepare('SELECT * FROM employees WHERE telegram_id = ? AND is_active = TRUE')
-      .bind(userId)
-      .first()
-
-    if (!employee) {
-      return '你还没有被添加到系统中或账户已被禁用。'
-    }
-
-    const today = new Date().toISOString().split('T')[0]
-    
-    // 获取今天的打卡记录
-    const records = await db
-      .prepare('SELECT * FROM attendance_records WHERE employee_id = ? AND DATE(recorded_at) = ? ORDER BY recorded_at')
-      .bind(employee.id, today)
-      .all()
-
-    if (!records.results || records.results.length === 0) {
-      return `📅 ${employee.name} - ${today}\n\n还没有打卡记录。`
-    }
-
-    let response = `📅 ${employee.name} - ${today}\n\n`
-    
-    const clockInRecord = records.results.find((r: any) => r.record_type === 'clock_in')
-    const clockOutRecord = records.results.find((r: any) => r.record_type === 'clock_out')
-
-    if (clockInRecord) {
-      const time = new Date(clockInRecord.recorded_at as string).toLocaleTimeString('zh-CN')
-      response += `🟢 上班: ${time}\n`
-    }
-
-    if (clockOutRecord) {
-      const time = new Date(clockOutRecord.recorded_at as string).toLocaleTimeString('zh-CN')
-      response += `🔴 下班: ${time}\n`
-    }
-
-    if (clockInRecord && clockOutRecord) {
-      const clockIn = new Date(clockInRecord.recorded_at as string)
-      const clockOut = new Date(clockOutRecord.recorded_at as string)
-      const workHours = ((clockOut.getTime() - clockIn.getTime()) / (1000 * 60 * 60)).toFixed(1)
-      response += `⏱ 工作时长: ${workHours} 小时`
-    } else if (clockInRecord && !clockOutRecord) {
-      response += `⏱ 状态: 已上班，未下班`
-    }
-
-    return response
-  } catch (error) {
-    console.error('查询记录错误:', error)
-    return '查询失败，请稍后再试。'
+// 确保群组成员存在
+async function ensureGroupMember(db: D1Database, chatId: string, userId: string, username: string, fullName: string, userLang: string): Promise<void> {
+  const existing = await db
+    .prepare('SELECT id FROM group_members WHERE chat_id = ? AND user_id = ?')
+    .bind(chatId, userId)
+    .first()
+  
+  if (!existing) {
+    await db
+      .prepare(`INSERT INTO group_members (chat_id, user_id, username, first_name, language_code) VALUES (?, ?, ?, ?, ?)`)
+      .bind(chatId, userId, username, fullName, userLang.startsWith('zh') ? 'zh' : userLang)
+      .run()
+  } else {
+    // 更新最后活跃时间
+    await db
+      .prepare('UPDATE group_members SET last_seen = CURRENT_TIMESTAMP WHERE chat_id = ? AND user_id = ?')
+      .bind(chatId, userId)
+      .run()
   }
 }
 
-// 检查是否为管理员
-async function isAdmin(db: D1Database, userId: string): Promise<boolean> {
+// 检查是否为群组管理员
+async function isGroupAdmin(db: D1Database, botToken: string, chatId: string, userId: string): Promise<boolean> {
   try {
-    const employee = await db
-      .prepare('SELECT is_admin FROM employees WHERE telegram_id = ? AND is_active = TRUE')
-      .bind(userId)
+    // 检查数据库中的管理员设置
+    const member = await db
+      .prepare('SELECT is_admin FROM group_members WHERE chat_id = ? AND user_id = ?')
+      .bind(chatId, userId)
       .first()
-
-    return employee?.is_admin === 1 || false
-  } catch {
+    
+    if (member?.is_admin) return true
+    
+    // 通过Telegram API检查
+    const response = await fetch(`https://api.telegram.org/bot${botToken}/getChatMember?chat_id=${chatId}&user_id=${userId}`)
+    const data = await response.json()
+    
+    if (data.ok) {
+      const status = data.result.status
+      const isAdmin = status === 'administrator' || status === 'creator'
+      
+      // 更新数据库
+      if (isAdmin) {
+        await db
+          .prepare('UPDATE group_members SET is_admin = TRUE WHERE chat_id = ? AND user_id = ?')
+          .bind(chatId, userId)
+          .run()
+      }
+      
+      return isAdmin
+    }
+    
+    return false
+  } catch (error) {
+    console.error('检查管理员权限错误:', error)
     return false
   }
 }
 
-// 添加员工（管理员功能）
-async function handleAddEmployee(db: D1Database, text: string): Promise<string> {
-  try {
-    // 解析命令: /添加员工 telegram_id 姓名 部门
-    const parts = text.split(' ').filter(p => p.trim())
-    
-    if (parts.length < 4) {
-      return '格式错误！正确格式：\n/添加员工 Telegram_ID 姓名 部门\n\n例如：/添加员工 123456789 张三 开发部'
-    }
-
-    const telegramId = parts[1]
-    const name = parts[2]
-    const department = parts[3]
-
-    // 检查用户是否已存在
-    const existing = await db
-      .prepare('SELECT * FROM employees WHERE telegram_id = ?')
-      .bind(telegramId)
-      .first()
-
-    if (existing) {
-      return `用户已存在：\n姓名: ${existing.name}\n部门: ${existing.department}\n状态: ${existing.is_active ? '激活' : '已禁用'}`
-    }
-
-    // 添加新员工
-    await db
-      .prepare('INSERT INTO employees (telegram_id, name, department, is_admin, is_active) VALUES (?, ?, ?, FALSE, TRUE)')
-      .bind(telegramId, name, department)
-      .run()
-
-    return `✅ 员工添加成功！\n\nTelegram ID: ${telegramId}\n姓名: ${name}\n部门: ${department}\n\n员工现在可以使用机器人进行打卡了。`
-  } catch (error) {
-    console.error('添加员工错误:', error)
-    return '添加员工失败，请稍后再试。'
+// 处理打卡命令
+async function handleAttendanceCommand(db: D1Database, chatId: string, userId: string, text: string, lang: any): Promise<string> {
+  const lowText = text.toLowerCase()
+  
+  // 上班打卡
+  if (lang.commands.start_work.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
+    return await handleWorkStart(db, chatId, userId, lang)
   }
+  
+  // 下班打卡
+  if (lang.commands.end_work.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
+    return await handleWorkEnd(db, chatId, userId, lang)
+  }
+  
+  // 吃饭
+  if (lang.commands.eat.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
+    return await handleActivityStart(db, chatId, userId, 'eat', lang)
+  }
+  
+  // 厕所
+  if (lang.commands.wc.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
+    return await handleActivityStart(db, chatId, userId, 'wc', lang)
+  }
+  
+  // 抽烟
+  if (lang.commands.smoke.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
+    return await handleActivityStart(db, chatId, userId, 'smoke', lang)
+  }
+  
+  // 其他
+  if (lang.commands.other.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
+    return await handleActivityStart(db, chatId, userId, 'other', lang)
+  }
+  
+  // 回座
+  if (lang.commands.back.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
+    return await handleBackToWork(db, chatId, userId, lang)
+  }
+  
+  // 查询
+  if (lang.commands.query.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
+    return await handleQueryRecords(db, chatId, userId, lang)
+  }
+  
+  // 帮助
+  if (lang.commands.help.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
+    return lang.help.title + '\n\n' + lang.help.basic_commands
+  }
+  
+  return ''
 }
 
-// 统计信息（管理员功能）
-async function handleStatistics(db: D1Database): Promise<string> {
+// 处理上班打卡
+async function handleWorkStart(db: D1Database, chatId: string, userId: string, lang: any): Promise<string> {
   try {
     const today = new Date().toISOString().split('T')[0]
     
-    // 获取总员工数
-    const totalEmployees = await db
-      .prepare('SELECT COUNT(*) as count FROM employees WHERE is_active = TRUE')
+    // 检查今天是否已经上班
+    const existing = await db
+      .prepare('SELECT * FROM enhanced_attendance_records WHERE chat_id = ? AND user_id = ? AND activity_code = "work" AND action_type = "start" AND DATE(recorded_at) = ?')
+      .bind(chatId, userId, today)
       .first()
-
-    // 获取今日打卡人数
-    const todayClockIns = await db
-      .prepare('SELECT COUNT(DISTINCT employee_id) as count FROM attendance_records WHERE record_type = "clock_in" AND DATE(recorded_at) = ?')
-      .bind(today)
-      .first()
-
-    const todayClockOuts = await db
-      .prepare('SELECT COUNT(DISTINCT employee_id) as count FROM attendance_records WHERE record_type = "clock_out" AND DATE(recorded_at) = ?')
-      .bind(today)
-      .first()
-
-    // 获取今日打卡详情
-    const todayRecords = await db
-      .prepare(`
-        SELECT e.name, e.department,
-               MAX(CASE WHEN ar.record_type = 'clock_in' THEN ar.recorded_at END) as clock_in,
-               MAX(CASE WHEN ar.record_type = 'clock_out' THEN ar.recorded_at END) as clock_out
-        FROM employees e
-        LEFT JOIN attendance_records ar ON e.id = ar.employee_id AND DATE(ar.recorded_at) = ?
-        WHERE e.is_active = TRUE
-        GROUP BY e.id, e.name, e.department
-        ORDER BY e.name
-      `)
-      .bind(today)
-      .all()
-
-    let response = `📊 考勤统计 - ${today}\n\n`
-    response += `👥 总员工数: ${totalEmployees?.count || 0}\n`
-    response += `✅ 已上班: ${todayClockIns?.count || 0}\n`
-    response += `🏁 已下班: ${todayClockOuts?.count || 0}\n\n`
-
-    response += `📋 详细情况:\n`
     
-    if (todayRecords.results && todayRecords.results.length > 0) {
-      for (const record of todayRecords.results) {
-        const r = record as any
-        response += `\n${r.name} (${r.department}):\n`
-        
-        if (r.clock_in) {
-          const clockInTime = new Date(r.clock_in).toLocaleTimeString('zh-CN')
-          response += `  🟢 ${clockInTime}`
-        } else {
-          response += `  ⚪ 未上班`
-        }
-        
-        if (r.clock_out) {
-          const clockOutTime = new Date(r.clock_out).toLocaleTimeString('zh-CN')
-          response += ` 🔴 ${clockOutTime}`
-        } else if (r.clock_in) {
-          response += ` ⏳ 未下班`
-        }
-      }
+    if (existing) {
+      const time = new Date(existing.recorded_at as string).toLocaleTimeString()
+      return formatMessage(lang.responses.already_started, { time })
     }
-
-    return response
+    
+    // 记录上班
+    const now = new Date().toISOString()
+    await db
+      .prepare('INSERT INTO enhanced_attendance_records (chat_id, user_id, activity_code, action_type, recorded_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(chatId, userId, 'work', 'start', now)
+      .run()
+    
+    const time = new Date().toLocaleTimeString()
+    return formatMessage(lang.responses.work_started, { time })
+    
   } catch (error) {
-    console.error('统计查询错误:', error)
-    return '获取统计信息失败，请稍后再试。'
+    console.error('上班打卡错误:', error)
+    return lang.responses.database_error
   }
 }
 
-// 获取帮助文本
-function getHelpText(isAdmin: boolean): string {
-  let helpText = `🤖 考勤打卡机器人帮助\n\n📝 基础命令:\n`
-  helpText += `• 上班 - 打卡上班\n`
-  helpText += `• 下班 - 打卡下班\n`
-  helpText += `• 查询 - 查看今日打卡记录\n`
-  helpText += `• /帮助 - 显示此帮助信息\n\n`
+// 处理下班打卡
+async function handleWorkEnd(db: D1Database, chatId: string, userId: string, lang: any): Promise<string> {
+  try {
+    const today = new Date().toISOString().split('T')[0]
+    
+    // 检查是否已经上班
+    const workStart = await db
+      .prepare('SELECT * FROM enhanced_attendance_records WHERE chat_id = ? AND user_id = ? AND activity_code = "work" AND action_type = "start" AND DATE(recorded_at) = ?')
+      .bind(chatId, userId, today)
+      .first()
+    
+    if (!workStart) {
+      return lang.responses.must_start_work_first
+    }
+    
+    // 检查是否已经下班
+    const workEnd = await db
+      .prepare('SELECT * FROM enhanced_attendance_records WHERE chat_id = ? AND user_id = ? AND activity_code = "work" AND action_type = "end" AND DATE(recorded_at) = ?')
+      .bind(chatId, userId, today)
+      .first()
+    
+    if (workEnd) {
+      const time = new Date(workEnd.recorded_at as string).toLocaleTimeString()
+      return formatMessage(lang.responses.already_ended, { time })
+    }
+    
+    // 记录下班
+    const now = new Date().toISOString()
+    await db
+      .prepare('INSERT INTO enhanced_attendance_records (chat_id, user_id, activity_code, action_type, recorded_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(chatId, userId, 'work', 'end', now)
+      .run()
+    
+    // 计算工作时长
+    const startTime = new Date(workStart.recorded_at as string)
+    const endTime = new Date()
+    const duration = Math.round((endTime.getTime() - startTime.getTime()) / (1000 * 60))
+    const hours = Math.floor(duration / 60)
+    const minutes = duration % 60
+    const durationText = hours > 0 ? `${hours}${lang.time.hours}${minutes}${lang.time.minutes}` : `${minutes}${lang.time.minutes}`
+    
+    const time = endTime.toLocaleTimeString()
+    return formatMessage(lang.responses.work_ended, { time, duration: durationText })
+    
+  } catch (error) {
+    console.error('下班打卡错误:', error)
+    return lang.responses.database_error
+  }
+}
+
+// 处理活动开始
+async function handleActivityStart(db: D1Database, chatId: string, userId: string, activityCode: string, lang: any): Promise<string> {
+  try {
+    const today = new Date().toISOString().split('T')[0]
+    
+    // 检查是否已经上班
+    const workStart = await db
+      .prepare('SELECT * FROM enhanced_attendance_records WHERE chat_id = ? AND user_id = ? AND activity_code = "work" AND action_type = "start" AND DATE(recorded_at) = ?')
+      .bind(chatId, userId, today)
+      .first()
+    
+    if (!workStart) {
+      return lang.responses.must_start_work_first
+    }
+    
+    // 检查是否有未结束的活动
+    const ongoingActivity = await db
+      .prepare(`
+        SELECT activity_code FROM enhanced_attendance_records 
+        WHERE chat_id = ? AND user_id = ? AND DATE(recorded_at) = ? 
+        AND activity_code != 'work'
+        AND id NOT IN (
+          SELECT r1.id FROM enhanced_attendance_records r1 
+          JOIN enhanced_attendance_records r2 ON r1.chat_id = r2.chat_id 
+          AND r1.user_id = r2.user_id 
+          AND r1.activity_code = r2.activity_code 
+          AND r1.action_type = 'start' AND r2.action_type = 'end'
+          AND DATE(r1.recorded_at) = DATE(r2.recorded_at)
+          WHERE r1.chat_id = ? AND r1.user_id = ? AND DATE(r1.recorded_at) = ?
+        )
+        ORDER BY recorded_at DESC LIMIT 1
+      `)
+      .bind(chatId, userId, today, chatId, userId, today)
+      .first()
+    
+    if (ongoingActivity && ongoingActivity.activity_code !== activityCode) {
+      // 自动结束之前的活动
+      await db
+        .prepare('INSERT INTO enhanced_attendance_records (chat_id, user_id, activity_code, action_type, recorded_at) VALUES (?, ?, ?, ?, ?)')
+        .bind(chatId, userId, ongoingActivity.activity_code, 'end', new Date().toISOString())
+        .run()
+    }
+    
+    // 检查活动次数限制
+    const limitCheck = await checkActivityLimits(db, chatId, userId, activityCode, today)
+    if (!limitCheck.allowed) {
+      return limitCheck.message || formatMessage(lang.responses.limit_exceeded, { 
+        activity: lang.activities[activityCode as keyof typeof lang.activities] || activityCode, 
+        limit: limitCheck.limit?.toString() || '0' 
+      })
+    }
+    
+    // 记录活动开始
+    const now = new Date().toISOString()
+    await db
+      .prepare('INSERT INTO enhanced_attendance_records (chat_id, user_id, activity_code, action_type, recorded_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(chatId, userId, activityCode, 'start', now)
+      .run()
+    
+    // 获取活动信息
+    const activityInfo = await db
+      .prepare('SELECT emoji, name_zh, name_en, name_vi FROM activity_types WHERE code = ?')
+      .bind(activityCode)
+      .first()
+    
+    const emoji = activityInfo?.emoji || '📝'
+    const activityName = lang.activities[activityCode as keyof typeof lang.activities] || activityCode
+    const time = new Date().toLocaleTimeString()
+    
+    return formatMessage(lang.responses.activity_started, { emoji, activity: activityName, time })
+    
+  } catch (error) {
+    console.error('活动开始错误:', error)
+    return lang.responses.database_error
+  }
+}
+
+// 处理回到工作
+async function handleBackToWork(db: D1Database, chatId: string, userId: string, lang: any): Promise<string> {
+  try {
+    const today = new Date().toISOString().split('T')[0]
+    
+    // 查找未结束的活动
+    const ongoingActivity = await db
+      .prepare(`
+        SELECT r1.*, at.name_zh, at.name_en, at.name_vi 
+        FROM enhanced_attendance_records r1 
+        LEFT JOIN activity_types at ON r1.activity_code = at.code
+        WHERE r1.chat_id = ? AND r1.user_id = ? AND DATE(r1.recorded_at) = ? 
+        AND r1.activity_code != 'work' AND r1.action_type = 'start'
+        AND r1.id NOT IN (
+          SELECT r2.id FROM enhanced_attendance_records r2 
+          WHERE r2.chat_id = r1.chat_id AND r2.user_id = r1.user_id 
+          AND r2.activity_code = r1.activity_code AND r2.action_type = 'end'
+          AND DATE(r2.recorded_at) = DATE(r1.recorded_at)
+          AND r2.recorded_at > r1.recorded_at
+        )
+        ORDER BY r1.recorded_at DESC LIMIT 1
+      `)
+      .bind(chatId, userId, today)
+      .first()
+    
+    if (!ongoingActivity) {
+      return lang.responses.already_back
+    }
+    
+    // 结束当前活动
+    const now = new Date().toISOString()
+    const startTime = new Date(ongoingActivity.recorded_at as string)
+    const duration = Math.round((new Date().getTime() - startTime.getTime()) / (1000 * 60))
+    
+    await db
+      .prepare('INSERT INTO enhanced_attendance_records (chat_id, user_id, activity_code, action_type, recorded_at, duration_minutes) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(chatId, userId, ongoingActivity.activity_code, 'end', now, duration)
+      .run()
+    
+    const time = new Date().toLocaleTimeString()
+    return formatMessage(lang.responses.back_to_work, { time })
+    
+  } catch (error) {
+    console.error('回到工作错误:', error)
+    return lang.responses.database_error
+  }
+}
+
+// 查询记录
+async function handleQueryRecords(db: D1Database, chatId: string, userId: string, lang: any): Promise<string> {
+  try {
+    const today = new Date().toISOString().split('T')[0]
+    
+    // 获取用户信息
+    const member = await db
+      .prepare('SELECT first_name FROM group_members WHERE chat_id = ? AND user_id = ?')
+      .bind(chatId, userId)
+      .first()
+    
+    const name = member?.first_name || 'Unknown'
+    
+    // 获取今天的记录
+    const records = await db
+      .prepare(`
+        SELECT r.*, at.emoji, at.name_zh, at.name_en, at.name_vi 
+        FROM enhanced_attendance_records r 
+        LEFT JOIN activity_types at ON r.activity_code = at.code 
+        WHERE r.chat_id = ? AND r.user_id = ? AND DATE(r.recorded_at) = ? 
+        ORDER BY r.recorded_at
+      `)
+      .bind(chatId, userId, today)
+      .all()
+    
+    if (!records.results || records.results.length === 0) {
+      return formatMessage(lang.responses.query_header, { name, date: today }) + lang.responses.query_no_records
+    }
+    
+    let response = formatMessage(lang.responses.query_header, { name, date: today })
+    
+    // 分析记录
+    const workStart = records.results.find((r: any) => r.activity_code === 'work' && r.action_type === 'start')
+    const workEnd = records.results.find((r: any) => r.activity_code === 'work' && r.action_type === 'end')
+    
+    if (workStart) {
+      const time = new Date(workStart.recorded_at as string).toLocaleTimeString()
+      response += `🟢 ${lang.activities.work}: ${time}\n`
+    }
+    
+    if (workEnd) {
+      const time = new Date(workEnd.recorded_at as string).toLocaleTimeString()
+      response += `🔴 ${lang.activities.off_work}: ${time}\n`
+      
+      if (workStart) {
+        const duration = Math.round((new Date(workEnd.recorded_at as string).getTime() - new Date(workStart.recorded_at as string).getTime()) / (1000 * 60))
+        const hours = Math.floor(duration / 60)
+        const minutes = duration % 60
+        const durationText = hours > 0 ? `${hours}${lang.time.hours}${minutes}${lang.time.minutes}` : `${minutes}${lang.time.minutes}`
+        response += formatMessage(lang.responses.work_duration, { duration: durationText }) + '\n'
+      }
+    } else if (workStart) {
+      response += `📊 ${lang.responses.current_status.replace('{status}', lang.status.working)}\n`
+    }
+    
+    // 显示其他活动
+    const activities = records.results.filter((r: any) => r.activity_code !== 'work')
+    const activityGroups: Record<string, any[]> = {}
+    
+    activities.forEach((activity: any) => {
+      if (!activityGroups[activity.activity_code]) {
+        activityGroups[activity.activity_code] = []
+      }
+      activityGroups[activity.activity_code].push(activity)
+    })
+    
+    Object.entries(activityGroups).forEach(([code, acts]) => {
+      const activityName = lang.activities[code as keyof typeof lang.activities] || code
+      const starts = acts.filter(a => a.action_type === 'start')
+      const ends = acts.filter(a => a.action_type === 'end')
+      
+      response += `\n${activityName}: ${starts.length}次`
+      if (starts.length > ends.length) {
+        response += ` (进行中)`
+      }
+    })
+    
+    return response
+    
+  } catch (error) {
+    console.error('查询记录错误:', error)
+    return lang.responses.database_error
+  }
+}
+
+// 处理管理员设置
+async function handleAdminSettings(db: D1Database, chatId: string, text: string, lang: any): Promise<string> {
+  try {
+    if (text.startsWith('设置上班时间')) {
+      const parts = text.split(' ')
+      if (parts.length < 2) return lang.responses.invalid_format
+      
+      const time = parts[1]
+      if (!/^\d{2}:\d{2}$/.test(time)) return lang.responses.invalid_format
+      
+      await db
+        .prepare('UPDATE group_settings SET work_start_time = ? WHERE chat_id = ?')
+        .bind(time, chatId)
+        .run()
+      
+      return `✅ 上班时间设置为 ${time}`
+    }
+    
+    if (text.startsWith('设置下班时间')) {
+      const parts = text.split(' ')
+      if (parts.length < 2) return lang.responses.invalid_format
+      
+      const time = parts[1]
+      if (!/^\d{2}:\d{2}$/.test(time)) return lang.responses.invalid_format
+      
+      await db
+        .prepare('UPDATE group_settings SET work_end_time = ? WHERE chat_id = ?')
+        .bind(time, chatId)
+        .run()
+      
+      return `✅ 下班时间设置为 ${time}`
+    }
+    
+    if (text.startsWith('设置重置时间点')) {
+      const parts = text.split(' ')
+      if (parts.length < 2) return lang.responses.invalid_format
+      
+      const hour = parts[1]
+      if (!/^\d{1,2}$/.test(hour) || parseInt(hour) > 23) return lang.responses.invalid_format
+      
+      await db
+        .prepare('UPDATE group_settings SET reset_time = ? WHERE chat_id = ?')
+        .bind(hour + ':00', chatId)
+        .run()
+      
+      return `✅ 重置时间点设置为 ${hour}:00`
+    }
+    
+    // 更多设置命令...
+    
+    return lang.responses.invalid_format
+    
+  } catch (error) {
+    console.error('设置错误:', error)
+    return lang.responses.database_error
+  }
+}
+
+// 检查活动限制
+async function checkActivityLimits(db: D1Database, chatId: string, userId: string, activityCode: string, date: string): Promise<{allowed: boolean, message?: string, limit?: number}> {
+  try {
+    // 获取活动设置
+    const setting = await db
+      .prepare('SELECT daily_limit, time_limit_minutes FROM group_activity_settings WHERE chat_id = ? AND activity_code = ?')
+      .bind(chatId, activityCode)
+      .first()
+    
+    if (!setting) return { allowed: true }
+    
+    // 检查次数限制
+    if (setting.daily_limit) {
+      const count = await db
+        .prepare('SELECT COUNT(*) as count FROM enhanced_attendance_records WHERE chat_id = ? AND user_id = ? AND activity_code = ? AND action_type = "start" AND DATE(recorded_at) = ?')
+        .bind(chatId, userId, activityCode, date)
+        .first()
+      
+      if (count && count.count >= setting.daily_limit) {
+        return { allowed: false, limit: setting.daily_limit }
+      }
+    }
+    
+    return { allowed: true }
+    
+  } catch (error) {
+    console.error('检查活动限制错误:', error)
+    return { allowed: true }
+  }
+}
+
+// 处理活动限制设置
+async function handleActivityLimitSetting(db: D1Database, chatId: string, text: string, lang: any): Promise<string> {
+  try {
+    const parts = text.split(' ')
+    if (parts.length < 3) return lang.responses.invalid_format
+    
+    const activityCode = parts[1]
+    const limit = parseInt(parts[2])
+    
+    if (isNaN(limit) || limit < 1) return lang.responses.invalid_format
+    
+    await db
+      .prepare(`
+        INSERT INTO group_activity_settings (chat_id, activity_code, daily_limit) 
+        VALUES (?, ?, ?) 
+        ON CONFLICT(chat_id, activity_code) 
+        DO UPDATE SET daily_limit = excluded.daily_limit
+      `)
+      .bind(chatId, activityCode, limit)
+      .run()
+    
+    return `✅ ${activityCode} 每日限制设置为 ${limit} 次`
+    
+  } catch (error) {
+    console.error('设置活动限制错误:', error)
+    return lang.responses.database_error
+  }
+}
+
+// 处理活动时间限制设置
+async function handleActivityTimeSetting(db: D1Database, chatId: string, text: string, lang: any): Promise<string> {
+  try {
+    const parts = text.split(' ')
+    if (parts.length < 3) return lang.responses.invalid_format
+    
+    const activityCode = parts[1]
+    const timeLimit = parseInt(parts[2])
+    
+    if (isNaN(timeLimit) || timeLimit < 1) return lang.responses.invalid_format
+    
+    await db
+      .prepare(`
+        INSERT INTO group_activity_settings (chat_id, activity_code, time_limit_minutes) 
+        VALUES (?, ?, ?) 
+        ON CONFLICT(chat_id, activity_code) 
+        DO UPDATE SET time_limit_minutes = excluded.time_limit_minutes
+      `)
+      .bind(chatId, activityCode, timeLimit)
+      .run()
+    
+    return `✅ ${activityCode} 单次时长限制设置为 ${timeLimit} 分钟`
+    
+  } catch (error) {
+    console.error('设置时间限制错误:', error)
+    return lang.responses.database_error
+  }
+}
+
+// 获取使用手册
+function getManualText(language: string): string {
+  const lang = getLanguage(language)
   
-  if (isAdmin) {
-    helpText += `👨‍💼 管理员命令:\n`
-    helpText += `• /添加员工 ID 姓名 部门 - 添加新员工\n`
-    helpText += `• /统计 - 查看考勤统计\n\n`
+  return `📖 ${lang.help.title}
+
+${lang.help.basic_commands}
+
+${lang.help.admin_commands || ''}
+
+${lang.help.punch_methods}
+
+${lang.help.settings_help}
+
+${lang.help.examples}`
+}
+
+// 发送键盘
+async function sendKeyboard(botToken: string, chatId: string, langCode: string): Promise<void> {
+  const lang = getLanguage(langCode)
+  
+  const keyboard = {
+    keyboard: [
+      [
+        { text: lang.activities.work },
+        { text: lang.activities.off_work }
+      ],
+      [
+        { text: lang.activities.eat },
+        { text: lang.activities.wc },
+        { text: lang.activities.smoke }
+      ],
+      [
+        { text: lang.activities.other },
+        { text: lang.activities.back }
+      ],
+      [
+        { text: '查询' },
+        { text: '帮助' }
+      ]
+    ],
+    resize_keyboard: true,
+    one_time_keyboard: false
   }
   
-  helpText += `💡 使用提示:\n`
-  helpText += `• 每天需要先上班打卡，才能下班打卡\n`
-  helpText += `• 每天只能上班和下班各打卡一次\n`
-  helpText += `• 查询可以看到当天的完整打卡记录\n`
-  
-  return helpText
+  await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: chatId,
+      text: '🎮 使用以下按钮快速打卡：',
+      reply_markup: keyboard
+    })
+  })
+}
+
+// 获取群组成员数量
+async function getGroupMemberCount(botToken: string, chatId: string): Promise<number> {
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${botToken}/getChatMemberCount?chat_id=${chatId}`)
+    const data = await response.json()
+    return data.ok ? data.result : 0
+  } catch {
+    return 0
+  }
+}
+
+// 离开群组
+async function leaveGroup(botToken: string, chatId: string): Promise<void> {
+  try {
+    await fetch(`https://api.telegram.org/bot${botToken}/leaveChat?chat_id=${chatId}`)
+  } catch (error) {
+    console.error('离开群组错误:', error)
+  }
 }
 
 // 发送Telegram消息
-async function sendTelegramMessage(token: string, chatId: number, text: string): Promise<void> {
+async function sendTelegramMessage(token: string, chatId: number, text: string, extra?: any): Promise<void> {
   const url = `https://api.telegram.org/bot${token}/sendMessage`
   
   await fetch(url, {
@@ -408,7 +878,8 @@ async function sendTelegramMessage(token: string, chatId: number, text: string):
     body: JSON.stringify({
       chat_id: chatId,
       text: text,
-      parse_mode: 'Markdown'
+      parse_mode: 'HTML',
+      ...extra
     })
   })
 }
@@ -417,9 +888,309 @@ async function sendTelegramMessage(token: string, chatId: number, text: string):
 app.get('/api/health', (c) => {
   return c.json({
     status: 'ok',
-    service: 'telegram-attendance-bot',
+    service: 'telegram-attendance-bot-enhanced',
     timestamp: new Date().toISOString()
   })
+})
+
+// 获取群组统计API
+app.get('/api/groups/:chatId/stats', async (c) => {
+  const chatId = c.req.param('chatId')
+  const { env } = c
+  
+  try {
+    const today = new Date().toISOString().split('T')[0]
+    
+    // 获取群组基本信息
+    const groupInfo = await env.DB
+      .prepare('SELECT * FROM group_settings WHERE chat_id = ?')
+      .bind(chatId)
+      .first()
+    
+    if (!groupInfo) {
+      return c.json({ error: 'Group not found' }, 404)
+    }
+    
+    // 获取成员统计
+    const memberCount = await env.DB
+      .prepare('SELECT COUNT(*) as count FROM group_members WHERE chat_id = ? AND is_active = TRUE')
+      .bind(chatId)
+      .first()
+    
+    // 获取今日打卡统计
+    const todayStats = await env.DB
+      .prepare(`
+        SELECT 
+          COUNT(DISTINCT CASE WHEN activity_code = 'work' AND action_type = 'start' THEN user_id END) as work_started,
+          COUNT(DISTINCT CASE WHEN activity_code = 'work' AND action_type = 'end' THEN user_id END) as work_ended
+        FROM enhanced_attendance_records 
+        WHERE chat_id = ? AND DATE(recorded_at) = ?
+      `)
+      .bind(chatId, today)
+      .first()
+    
+    return c.json({
+      group: groupInfo,
+      stats: {
+        total_members: memberCount?.count || 0,
+        today_work_started: todayStats?.work_started || 0,
+        today_work_ended: todayStats?.work_ended || 0,
+        date: today
+      }
+    })
+    
+  } catch (error) {
+    console.error('获取统计错误:', error)
+    return c.json({ error: 'Internal server error' }, 500)
+  }
+})
+
+// 获取成员每日详细统计
+app.get('/api/groups/:chatId/members-day-stats', async (c) => {
+  const chatId = c.req.param('chatId')
+  const date = c.req.query('date') || new Date().toISOString().split('T')[0]
+  const { env } = c
+  
+  try {
+    const members = await env.DB
+      .prepare(`
+        SELECT 
+          gm.user_id,
+          gm.first_name,
+          MIN(CASE WHEN ear.activity_code = 'work' AND ear.action_type = 'start' THEN ear.recorded_at END) as work_start,
+          MAX(CASE WHEN ear.activity_code = 'work' AND ear.action_type = 'end' THEN ear.recorded_at END) as work_end
+        FROM group_members gm
+        LEFT JOIN enhanced_attendance_records ear ON gm.chat_id = ear.chat_id AND gm.user_id = ear.user_id 
+          AND DATE(ear.recorded_at) = ?
+        WHERE gm.chat_id = ? AND gm.is_active = TRUE
+        GROUP BY gm.user_id, gm.first_name
+        ORDER BY gm.first_name
+      `)
+      .bind(date, chatId)
+      .all()
+
+    const result = []
+    
+    if (members.results) {
+      for (const member of members.results) {
+        const memberData = member as any
+        
+        // 计算工作时长
+        let workDuration = 0
+        if (memberData.work_start && memberData.work_end) {
+          const start = new Date(memberData.work_start)
+          const end = new Date(memberData.work_end)
+          workDuration = Math.round((end.getTime() - start.getTime()) / (1000 * 60))
+        }
+
+        // 获取活动统计
+        const activities = await env.DB
+          .prepare(`
+            SELECT activity_code, COUNT(*) as count
+            FROM enhanced_attendance_records 
+            WHERE chat_id = ? AND user_id = ? AND activity_code != 'work' 
+            AND action_type = 'start' AND DATE(recorded_at) = ?
+            GROUP BY activity_code
+          `)
+          .bind(chatId, memberData.user_id, date)
+          .all()
+
+        const memberActivities = []
+        if (activities.results) {
+          for (const activity of activities.results) {
+            const activityData = activity as any
+            memberActivities.push({
+              activity: activityData.activity_code,
+              count: activityData.count
+            })
+          }
+        }
+
+        // 确定状态
+        let status = 'normal'
+        if (!memberData.work_start) {
+          status = 'absent'
+        } else if (workDuration > 480) {
+          status = 'overtime'
+        }
+
+        result.push({
+          user_id: memberData.user_id,
+          name: memberData.first_name || 'Unknown',
+          work_start: memberData.work_start,
+          work_end: memberData.work_end,
+          work_duration: workDuration > 0 ? workDuration : undefined,
+          activities: memberActivities,
+          status
+        })
+      }
+    }
+
+    return c.json(result)
+    
+  } catch (error) {
+    console.error('获取成员统计错误:', error)
+    return c.json({ error: 'Internal server error' }, 500)
+  }
+})
+
+// 获取出勤趋势数据
+app.get('/api/groups/:chatId/attendance-trend', async (c) => {
+  const chatId = c.req.param('chatId')
+  const { env } = c
+  
+  try {
+    const dates = []
+    const workStarted = []
+    const workEnded = []
+    
+    // 获取过去7天的数据
+    for (let i = 6; i >= 0; i--) {
+      const date = new Date()
+      date.setDate(date.getDate() - i)
+      const dateStr = date.toISOString().split('T')[0]
+      
+      const stats = await env.DB
+        .prepare(`
+          SELECT 
+            COUNT(DISTINCT CASE WHEN activity_code = 'work' AND action_type = 'start' THEN user_id END) as work_started,
+            COUNT(DISTINCT CASE WHEN activity_code = 'work' AND action_type = 'end' THEN user_id END) as work_ended
+          FROM enhanced_attendance_records 
+          WHERE chat_id = ? AND DATE(recorded_at) = ?
+        `)
+        .bind(chatId, dateStr)
+        .first()
+      
+      dates.push(date.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' }))
+      workStarted.push(stats?.work_started || 0)
+      workEnded.push(stats?.work_ended || 0)
+    }
+    
+    return c.json({
+      labels: dates,
+      workStarted,
+      workEnded
+    })
+    
+  } catch (error) {
+    console.error('获取趋势数据错误:', error)
+    return c.json({ error: 'Internal server error' }, 500)
+  }
+})
+
+// 获取活动统计数据
+app.get('/api/groups/:chatId/activity-stats', async (c) => {
+  const chatId = c.req.param('chatId')
+  const date = c.req.query('date') || new Date().toISOString().split('T')[0]
+  const { env } = c
+  
+  try {
+    const activities = await env.DB
+      .prepare(`
+        SELECT ear.activity_code, at.name_zh, COUNT(*) as count
+        FROM enhanced_attendance_records ear
+        LEFT JOIN activity_types at ON ear.activity_code = at.code
+        WHERE ear.chat_id = ? AND ear.activity_code != 'work' 
+        AND ear.action_type = 'start' AND DATE(ear.recorded_at) = ?
+        GROUP BY ear.activity_code, at.name_zh
+        ORDER BY count DESC
+      `)
+      .bind(chatId, date)
+      .all()
+    
+    const labels = []
+    const values = []
+    
+    if (activities.results) {
+      for (const activity of activities.results) {
+        const activityData = activity as any
+        labels.push(activityData.name_zh || activityData.activity_code)
+        values.push(activityData.count)
+      }
+    }
+    
+    return c.json({ labels, values })
+    
+  } catch (error) {
+    console.error('获取活动统计错误:', error)
+    return c.json({ error: 'Internal server error' }, 500)
+  }
+})
+
+// 生成报表API
+app.get('/api/reports/daily', async (c) => {
+  const chatId = c.req.query('chatId')
+  const date = c.req.query('date') || new Date().toISOString().split('T')[0]
+  const lang = c.req.query('lang') || 'zh'
+  const { env } = c
+  
+  if (!chatId) {
+    return c.json({ error: 'Missing chatId parameter' }, 400)
+  }
+  
+  try {
+    const { generateDailyReport } = await import('./reports')
+    const content = await generateDailyReport(env.DB, chatId as string, date as string, lang as string)
+    
+    return c.json({ content })
+    
+  } catch (error) {
+    console.error('生成日报错误:', error)
+    return c.json({ error: 'Failed to generate daily report' }, 500)
+  }
+})
+
+app.get('/api/reports/monthly', async (c) => {
+  const chatId = c.req.query('chatId')
+  const year = parseInt(c.req.query('year') as string) || new Date().getFullYear()
+  const month = parseInt(c.req.query('month') as string) || new Date().getMonth() + 1
+  const lang = c.req.query('lang') || 'zh'
+  const { env } = c
+  
+  if (!chatId) {
+    return c.json({ error: 'Missing chatId parameter' }, 400)
+  }
+  
+  try {
+    const { generateMonthlyReport } = await import('./reports')
+    const content = await generateMonthlyReport(env.DB, chatId as string, year, month, lang as string)
+    
+    return c.json({ content })
+    
+  } catch (error) {
+    console.error('生成月报错误:', error)
+    return c.json({ error: 'Failed to generate monthly report' }, 500)
+  }
+})
+
+app.get('/api/reports/csv', async (c) => {
+  const chatId = c.req.query('chatId')
+  const startDate = c.req.query('startDate') || new Date().toISOString().split('T')[0]
+  const endDate = c.req.query('endDate') || new Date().toISOString().split('T')[0]
+  const { env } = c
+  
+  if (!chatId) {
+    return c.json({ error: 'Missing chatId parameter' }, 400)
+  }
+  
+  try {
+    const { exportCSVReport } = await import('./reports')
+    const csv = await exportCSVReport(env.DB, chatId as string, startDate as string, endDate as string)
+    
+    return c.text(csv, 200, {
+      'Content-Type': 'text/csv',
+      'Content-Disposition': `attachment; filename="attendance_${chatId}_${startDate}_${endDate}.csv"`
+    })
+    
+  } catch (error) {
+    console.error('导出CSV错误:', error)
+    return c.json({ error: 'Failed to export CSV' }, 500)
+  }
+})
+
+// 管理面板页面
+app.get('/admin', (c) => {
+  return c.redirect('/admin.html')
 })
 
 // 根路径显示系统信息
@@ -430,36 +1201,49 @@ app.get('/', (c) => {
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Telegram考勤打卡机器人</title>
+        <title>Telegram多功能考勤打卡机器人</title>
         <script src="https://cdn.tailwindcss.com"></script>
         <link href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" rel="stylesheet">
     </head>
     <body class="bg-gray-100 min-h-screen">
         <div class="container mx-auto px-4 py-8">
-            <div class="max-w-4xl mx-auto">
+            <div class="max-w-6xl mx-auto">
                 <div class="bg-white rounded-lg shadow-md p-8">
                     <div class="text-center mb-8">
                         <i class="fas fa-robot text-6xl text-blue-500 mb-4"></i>
-                        <h1 class="text-4xl font-bold text-gray-800 mb-2">Telegram考勤打卡机器人</h1>
-                        <p class="text-xl text-gray-600">企业员工考勤管理系统</p>
+                        <h1 class="text-4xl font-bold text-gray-800 mb-2">Telegram多功能考勤打卡机器人</h1>
+                        <p class="text-xl text-gray-600">企业级全功能考勤管理系统</p>
                     </div>
                     
-                    <div class="grid md:grid-cols-2 gap-8">
+                    <div class="grid md:grid-cols-3 gap-8 mb-8">
                         <div class="bg-blue-50 p-6 rounded-lg">
                             <h2 class="text-2xl font-semibold text-blue-800 mb-4">
-                                <i class="fas fa-clock mr-2"></i>主要功能
+                                <i class="fas fa-clock mr-2"></i>核心功能
                             </h2>
                             <ul class="space-y-2 text-gray-700">
-                                <li><i class="fas fa-check-circle text-green-500 mr-2"></i>上班下班打卡</li>
-                                <li><i class="fas fa-search text-blue-500 mr-2"></i>查询打卡记录</li>
-                                <li><i class="fas fa-chart-bar text-purple-500 mr-2"></i>考勤统计报表</li>
-                                <li><i class="fas fa-user-plus text-orange-500 mr-2"></i>员工管理功能</li>
-                                <li><i class="fas fa-mobile-alt text-red-500 mr-2"></i>Telegram集成</li>
+                                <li><i class="fas fa-check-circle text-green-500 mr-2"></i>多种打卡类型</li>
+                                <li><i class="fas fa-users text-blue-500 mr-2"></i>群组管理</li>
+                                <li><i class="fas fa-chart-bar text-purple-500 mr-2"></i>统计报表</li>
+                                <li><i class="fas fa-cog text-orange-500 mr-2"></i>灵活设置</li>
+                                <li><i class="fas fa-globe text-red-500 mr-2"></i>多语言支持</li>
                             </ul>
                         </div>
                         
                         <div class="bg-green-50 p-6 rounded-lg">
                             <h2 class="text-2xl font-semibold text-green-800 mb-4">
+                                <i class="fas fa-language mr-2"></i>多语言支持
+                            </h2>
+                            <ul class="space-y-2 text-gray-700">
+                                <li><i class="fas fa-flag text-red-500 mr-2"></i>🇨🇳 简体中文</li>
+                                <li><i class="fas fa-flag text-blue-500 mr-2"></i>🇬🇧 English</li>
+                                <li><i class="fas fa-flag text-green-500 mr-2"></i>🇻🇳 Tiếng Việt</li>
+                                <li><i class="fas fa-flag text-yellow-500 mr-2"></i>🇹🇭 ภาษาไทย (即将支持)</li>
+                                <li><i class="fas fa-flag text-purple-500 mr-2"></i>🇮🇩 Bahasa Indonesia (即将支持)</li>
+                            </ul>
+                        </div>
+                        
+                        <div class="bg-purple-50 p-6 rounded-lg">
+                            <h2 class="text-2xl font-semibold text-purple-800 mb-4">
                                 <i class="fas fa-rocket mr-2"></i>技术架构
                             </h2>
                             <ul class="space-y-2 text-gray-700">
@@ -472,20 +1256,69 @@ app.get('/', (c) => {
                         </div>
                     </div>
                     
-                    <div class="mt-8 p-6 bg-yellow-50 rounded-lg">
-                        <h3 class="text-xl font-semibold text-yellow-800 mb-3">
+                    <div class="grid md:grid-cols-2 gap-8 mb-8">
+                        <div class="bg-yellow-50 p-6 rounded-lg">
+                            <h3 class="text-xl font-semibold text-yellow-800 mb-3">
+                                <i class="fas fa-list-check mr-2"></i>打卡类型
+                            </h3>
+                            <div class="grid grid-cols-2 gap-2 text-gray-700">
+                                <div>🏢 上班</div><div>🏠 下班</div>
+                                <div>🍽️ 吃饭</div><div>🚽 厕所</div>
+                                <div>🚬 抽烟</div><div>📝 其他</div>
+                                <div>💺 回座</div><div>📊 查询</div>
+                            </div>
+                        </div>
+                        
+                        <div class="bg-red-50 p-6 rounded-lg">
+                            <h3 class="text-xl font-semibold text-red-800 mb-3">
+                                <i class="fas fa-tools mr-2"></i>管理功能
+                            </h3>
+                            <ul class="space-y-1 text-gray-700 text-sm">
+                                <li>• 工作时间设置</li>
+                                <li>• 时区配置</li>
+                                <li>• 活动次数限制</li>
+                                <li>• 活动时长限制</li>
+                                <li>• 自动统计报表</li>
+                                <li>• 键盘快捷操作</li>
+                            </ul>
+                        </div>
+                    </div>
+                    
+                    <div class="bg-gray-50 p-6 rounded-lg mb-8">
+                        <h3 class="text-xl font-semibold text-gray-800 mb-3">
                             <i class="fas fa-info-circle mr-2"></i>使用说明
                         </h3>
-                        <p class="text-gray-700 mb-3">
-                            1. 联系管理员将您添加到系统中<br>
-                            2. 在Telegram中搜索并启动机器人<br>
-                            3. 发送"上班"进行上班打卡<br>
-                            4. 发送"下班"进行下班打卡<br>
-                            5. 发送"查询"查看当日打卡记录
-                        </p>
-                        <div class="text-center">
-                            <span class="inline-block bg-blue-100 text-blue-800 px-4 py-2 rounded-full font-medium">
+                        <div class="grid md:grid-cols-2 gap-6">
+                            <div>
+                                <h4 class="font-medium text-gray-800 mb-2">群组使用：</h4>
+                                <ol class="list-decimal list-inside text-gray-700 text-sm space-y-1">
+                                    <li>将机器人添加到群组（需>10人）</li>
+                                    <li>设置机器人为管理员</li>
+                                    <li>管理员配置工作时间和规则</li>
+                                    <li>员工开始打卡</li>
+                                </ol>
+                            </div>
+                            <div>
+                                <h4 class="font-medium text-gray-800 mb-2">打卡方式：</h4>
+                                <ol class="list-decimal list-inside text-gray-700 text-sm space-y-1">
+                                    <li>直接发送文字（如："上班"）</li>
+                                    <li>使用命令（如：/work）</li>
+                                    <li>点击键盘按钮（发送"键盘"获取）</li>
+                                </ol>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="text-center">
+                        <div class="inline-flex items-center space-x-4">
+                            <span class="bg-green-100 text-green-800 px-4 py-2 rounded-full font-medium">
                                 <i class="fas fa-heartbeat mr-2"></i>系统运行正常
+                            </span>
+                            <span class="bg-blue-100 text-blue-800 px-4 py-2 rounded-full font-medium">
+                                <i class="fas fa-users mr-2"></i>多群组支持
+                            </span>
+                            <span class="bg-purple-100 text-purple-800 px-4 py-2 rounded-full font-medium">
+                                <i class="fas fa-language mr-2"></i>多语言
                             </span>
                         </div>
                     </div>
