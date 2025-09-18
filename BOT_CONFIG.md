@@ -1,11 +1,12 @@
-# Telegram Bot 配置完成
+# Telegram Bot 配置完成 - 生产环境已部署
 
 ## 🤖 Bot 信息
 - **Bot名称**: 企业考勤打卡系统
 - **Bot用户名**: @ClockInManagerBot
 - **Bot ID**: 8360300306
-- **Webhook URL**: https://3000-ibjhpgd3kdh2pxf22zf7w-6532622b.e2b.dev/api/webhook
-- **状态**: ✅ 配置完成并运行正常
+- **生产环境**: https://project-166d455c.pages.dev
+- **Webhook URL**: https://project-166d455c.pages.dev/api/webhook
+- **状态**: ✅ 生产环境运行正常
 
 ## 📱 如何使用
 
@@ -86,10 +87,11 @@
 - 日报和月报生成
 
 ## 🚀 部署状态
-- **开发环境**: ✅ 运行中
-- **数据库**: ✅ Cloudflare D1 已配置
-- **Webhook**: ✅ 已设置并验证
-- **管理面板**: ✅ 可访问
+- **生产环境**: ✅ https://project-166d455c.pages.dev
+- **管理面板**: ✅ https://project-166d455c.pages.dev/admin
+- **数据库**: ✅ Cloudflare D1 生产数据库已配置
+- **Webhook**: ✅ 已设置到生产环境并验证
+- **环境变量**: ✅ BOT_TOKEN和WEBHOOK_SECRET已配置
 - **API服务**: ✅ 健康运行
 
 ## 📞 技术支持
