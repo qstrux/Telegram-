@@ -88,15 +88,6 @@ app.post('/api/webhook', async (c) => {
 
     // 群组处理
     if (chatType === 'group' || chatType === 'supergroup') {
-      // 检查群组是否符合要求
-      const memberCount = await getGroupMemberCount(env.BOT_TOKEN, chatId)
-      if (memberCount < 10) {
-        await sendTelegramMessage(env.BOT_TOKEN, parseInt(chatId), 
-          '⚠️ 群组人数不足10人，机器人将退出群组。请确保群组人数大于10人后重新邀请机器人。')
-        await leaveGroup(env.BOT_TOKEN, chatId)
-        return c.json({ status: 'ok' })
-      }
-
       const responseText = await handleGroupMessage(env.DB, env.BOT_TOKEN, chatId, message.chat.title || '', userId, username, fullName, text, userLang)
       if (responseText) {
         await sendTelegramMessage(env.BOT_TOKEN, parseInt(chatId), responseText)
@@ -846,7 +837,7 @@ async function sendKeyboard(botToken: string, chatId: string, langCode: string):
   })
 }
 
-// 获取群组成员数量
+// 获取群组成员数量（保留函数供其他功能使用）
 async function getGroupMemberCount(botToken: string, chatId: string): Promise<number> {
   try {
     const response = await fetch(`https://api.telegram.org/bot${botToken}/getChatMemberCount?chat_id=${chatId}`)
@@ -1292,7 +1283,7 @@ app.get('/', (c) => {
                             <div>
                                 <h4 class="font-medium text-gray-800 mb-2">群组使用：</h4>
                                 <ol class="list-decimal list-inside text-gray-700 text-sm space-y-1">
-                                    <li>将机器人添加到群组（需>10人）</li>
+                                    <li>将机器人添加到任何群组</li>
                                     <li>设置机器人为管理员</li>
                                     <li>管理员配置工作时间和规则</li>
                                     <li>员工开始打卡</li>

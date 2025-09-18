@@ -75,7 +75,7 @@ export interface LanguagePack {
 export const zh: LanguagePack = {
   welcome: `🤖 欢迎使用考勤打卡机器人！
 
-本机器人为打卡机器人免费共享版，供体验使用。
+本机器人为考勤打卡系统，功能完整且免费使用。
 功能：打卡、考勤、签到、报到、报备。
 
 机器人默认可打卡：上班、下班、吃饭、上厕所、抽烟、其他。
@@ -83,9 +83,9 @@ export const zh: LanguagePack = {
 私聊机器人可获得详细帮助说明。
 
 ⚠️ 重要提醒：
-- 群组人数需大于10人才可使用
-- 机器人需要管理员权限
+- 机器人需要管理员权限才能正常工作
 - 每个群组的设置都是独立的
+- 支持多语言和多种打卡方式
 
 发送 /manual_zh 查看中文使用手册`,
 
@@ -163,7 +163,7 @@ export const zh: LanguagePack = {
     limit_exceeded: '❌ 今日{activity}次数已达上限({limit}次)',
     time_exceeded: '⏰ {activity}时间超过限制({limit}分钟)',
     unauthorized: '❌ 您没有管理员权限',
-    group_too_small: '❌ 群组人数需要大于10人才能使用机器人',
+    group_ready: '✅ 群组已准备就绪，可以开始使用机器人',
     settings_updated: '✅ 设置更新成功',
     invalid_format: '❌ 格式错误，请检查命令格式',
     database_error: '❌ 数据库错误，请稍后重试'
@@ -200,7 +200,7 @@ export const zh: LanguagePack = {
 export const en: LanguagePack = {
   welcome: `🤖 Welcome to Attendance Bot!
 
-This is a free shared attendance bot for trial use.
+This is a comprehensive attendance bot system, fully functional and free to use.
 Functions: Check-in, attendance, sign-in, reporting.
 
 Default activities: Work, Off-work, Eat, Restroom, Smoke, Other.
@@ -208,9 +208,9 @@ Default activities: Work, Off-work, Eat, Restroom, Smoke, Other.
 Send /manual_en for detailed English manual.
 
 ⚠️ Important Notes:
-- Group must have more than 10 members
-- Bot requires admin privileges  
-- Each group has independent settings`,
+- Bot requires admin privileges to work properly
+- Each group has independent settings
+- Supports multiple languages and punch methods`,
 
   help: {
     title: "🤖 Attendance Bot Help",
@@ -286,7 +286,7 @@ Set Dubai timezone
     limit_exceeded: '❌ Daily {activity} limit reached ({limit} times)',
     time_exceeded: '⏰ {activity} time exceeded limit ({limit} minutes)',
     unauthorized: '❌ You are not authorized',
-    group_too_small: '❌ Group must have more than 10 members',
+    group_ready: '✅ Group is ready to use the bot',
     settings_updated: '✅ Settings updated successfully',
     invalid_format: '❌ Invalid format, please check command',
     database_error: '❌ Database error, please try again'
@@ -323,7 +323,7 @@ Set Dubai timezone
 export const vi: LanguagePack = {
   welcome: `🤖 Chào mừng đến với Bot Chấm Công!
 
-Đây là bot chấm công miễn phí phiên bản chia sẻ để trải nghiệm.
+Đây là hệ thống bot chấm công toàn diện, đầy đủ chức năng và miễn phí sử dụng.
 Chức năng: Chấm công, điểm danh, báo cáo.
 
 Hoạt động mặc định: Làm việc, Tan làm, Ăn, Vệ sinh, Hút thuốc, Khác.
@@ -331,9 +331,9 @@ Hoạt động mặc định: Làm việc, Tan làm, Ăn, Vệ sinh, Hút thuố
 Gửi /manual_vi để xem hướng dẫn tiếng Việt.
 
 ⚠️ Lưu ý quan trọng:
-- Nhóm phải có hơn 10 thành viên
-- Bot cần quyền quản trị
-- Mỗi nhóm có cài đặt độc lập`,
+- Bot cần quyền quản trị để hoạt động bình thường
+- Mỗi nhóm có cài đặt độc lập
+- Hỗ trợ đa ngôn ngữ và nhiều phương thức chấm công`,
 
   help: {
     title: "🤖 Trợ Giúp Bot Chấm Công",
@@ -407,7 +407,7 @@ Gửi /manual_vi để xem hướng dẫn tiếng Việt.
     limit_exceeded: '❌ Đã đạt giới hạn {activity} trong ngày ({limit} lần)',
     time_exceeded: '⏰ Thời gian {activity} vượt quá giới hạn ({limit} phút)',
     unauthorized: '❌ Bạn không có quyền',
-    group_too_small: '❌ Nhóm phải có hơn 10 thành viên',
+    group_ready: '✅ Nhóm đã sẵn sàng sử dụng bot',
     settings_updated: '✅ Cập nhật cài đặt thành công',
     invalid_format: '❌ Định dạng không hợp lệ',
     database_error: '❌ Lỗi cơ sở dữ liệu, vui lòng thử lại'

@@ -130,7 +130,7 @@ INSERT OR IGNORE INTO work_settings (setting_key, setting_value, description) VA
   ('default_work_end', '18:00', '默认下班时间'),
   ('default_reset_time', '23:00', '默认重置时间'),
   ('supported_timezones', 'Asia/Shanghai,Asia/Dubai,Asia/Bangkok,Asia/Ho_Chi_Minh,Asia/Phnom_Penh,Asia/Manila,America/Sao_Paulo,Asia/Jakarta,Asia/Kolkata', '支持的时区列表'),
-  ('min_group_members', '10', '最小群组成员数量'),
+  ('min_group_members', '1', '最小群组成员数量'),
   ('max_activity_duration', '120', '单次活动最大时长（分钟）'),
   ('daily_report_enabled', 'true', '启用每日报表'),
   ('monthly_report_enabled', 'true', '启用月度报表');
