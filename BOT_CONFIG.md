@@ -4,8 +4,8 @@
 - **Bot名称**: 企业考勤打卡系统
 - **Bot用户名**: @ClockInManagerBot
 - **Bot ID**: 8360300306
-- **生产环境**: https://project-166d455c.pages.dev
-- **Webhook URL**: https://project-166d455c.pages.dev/api/webhook
+- **生产环境**: https://project-166d455c-new.pages.dev
+- **Webhook URL**: https://project-166d455c-new.pages.dev/api/webhook
 - **状态**: ✅ 生产环境运行正常
 
 ## 📱 如何使用
@@ -51,7 +51,7 @@
 ```
 
 ### 3. 管理面板
-- **访问地址**: https://3000-ibjhpgd3kdh2pxf22zf7w-6532622b.e2b.dev/admin
+- **访问地址**: https://project-166d455c-new.pages.dev/admin.html
 - **功能**: 实时统计、图表分析、报表生成、数据导出
 
 ## 🌟 主要功能特性
@@ -87,10 +87,10 @@
 - 日报和月报生成
 
 ## 🚀 部署状态
-- **生产环境**: ✅ https://project-166d455c.pages.dev
-- **管理面板**: ✅ https://project-166d455c.pages.dev/admin
-- **数据库**: ✅ Cloudflare D1 生产数据库已配置
-- **Webhook**: ✅ 已设置到生产环境并验证
+- **生产环境**: ✅ https://project-166d455c-new.pages.dev
+- **管理面板**: ✅ https://project-166d455c-new.pages.dev/admin.html
+- **数据库**: ✅ Cloudflare D1 生产数据库 (2d52bee0-19f8-4f36-add3-134ad0e1953e)
+- **Webhook**: ✅ 已修正到 /api/webhook 端点并验证
 - **环境变量**: ✅ BOT_TOKEN和WEBHOOK_SECRET已配置
 - **API服务**: ✅ 健康运行
 
@@ -98,7 +98,7 @@
 如有任何问题，请检查：
 1. 机器人是否为群组管理员
 2. Webhook状态是否正常
-3. 系统健康检查: https://3000-ibjhpgd3kdh2pxf22zf7w-6532622b.e2b.dev/api/health
+3. 系统健康检查: https://project-166d455c-new.pages.dev/api/health
 4. 群组设置是否正确配置
 
 ---
