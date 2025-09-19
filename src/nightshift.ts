@@ -109,11 +109,19 @@ export async function checkToiletLimit(db: D1Database, chatId: string, userId: s
 
 // 开始厕所打卡
 export async function startToiletBreak(db: D1Database, chatId: string, userId: string, lang: any): Promise<string> {
+  // 获取用户名
+  const member = await db
+    .prepare('SELECT first_name FROM group_members WHERE chat_id = ? AND user_id = ?')
+    .bind(chatId, userId)
+    .first()
+  const userName = member?.first_name || 'Unknown'
+
   const limit = await checkToiletLimit(db, chatId, userId)
 
   // 检查次数限制
   if (limit.usage_count >= limit.max_count) {
     return formatMessage(lang.responses.toilet_limit_exceeded, {
+      name: userName,
       count: limit.usage_count,
       max_count: limit.max_count
     })
@@ -126,7 +134,7 @@ export async function startToiletBreak(db: D1Database, chatId: string, userId: s
     .first() as any
 
   if (current?.current_status === 'toilet') {
-    return lang.responses.already_in_toilet
+    return formatMessage(lang.responses.already_in_toilet, { name: userName })
   }
 
   // 记录开始时间
@@ -147,6 +155,7 @@ export async function startToiletBreak(db: D1Database, chatId: string, userId: s
     .run()
 
   return formatMessage(lang.responses.toilet_started, {
+    name: userName,
     remaining: limit.max_count - limit.usage_count - 1,
     max_duration: limit.max_duration_per_use
   })
@@ -154,6 +163,13 @@ export async function startToiletBreak(db: D1Database, chatId: string, userId: s
 
 // 结束厕所打卡
 export async function endToiletBreak(db: D1Database, chatId: string, userId: string, lang: any): Promise<string> {
+  // 获取用户名
+  const member = await db
+    .prepare('SELECT first_name FROM group_members WHERE chat_id = ? AND user_id = ?')
+    .bind(chatId, userId)
+    .first()
+  const userName = member?.first_name || 'Unknown'
+
   // 查找开始记录
   const startRecord = await db
     .prepare(`SELECT * FROM enhanced_attendance_records 
@@ -163,7 +179,7 @@ export async function endToiletBreak(db: D1Database, chatId: string, userId: str
     .first() as any
 
   if (!startRecord) {
-    return lang.responses.toilet_not_started
+    return formatMessage(lang.responses.toilet_not_started, { name: userName })
   }
 
   const startTime = new Date(startRecord.recorded_at)
@@ -184,11 +200,12 @@ export async function endToiletBreak(db: D1Database, chatId: string, userId: str
     .bind(chatId, userId, 'wc')
     .run()
 
-  let message = formatMessage(lang.responses.toilet_ended, { duration })
+  let message = formatMessage(lang.responses.toilet_ended, { name: userName, duration })
 
   // 检查是否超时
   if (duration > 15) {
     message += '\n\n⚠️ ' + formatMessage(lang.responses.toilet_overtime, { 
+      name: userName,
       duration, 
       max_duration: 15 
     })

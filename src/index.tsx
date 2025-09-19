@@ -386,6 +386,13 @@ async function handleWorkStart(db: D1Database, chatId: string, userId: string, l
   try {
     const today = new Date().toISOString().split('T')[0]
     
+    // 获取用户名
+    const member = await db
+      .prepare('SELECT first_name FROM group_members WHERE chat_id = ? AND user_id = ?')
+      .bind(chatId, userId)
+      .first()
+    const userName = member?.first_name || 'Unknown'
+    
     // 检查今天是否已经上班
     const existing = await db
       .prepare('SELECT * FROM enhanced_attendance_records WHERE chat_id = ? AND user_id = ? AND activity_code = "work" AND action_type = "start" AND DATE(recorded_at) = ?')
@@ -394,7 +401,7 @@ async function handleWorkStart(db: D1Database, chatId: string, userId: string, l
     
     if (existing) {
       const time = new Date(existing.recorded_at as string).toLocaleTimeString()
-      return formatMessage(lang.responses.already_started, { time })
+      return formatMessage(lang.responses.already_started, { name: userName, time })
     }
     
     // 记录上班
@@ -405,7 +412,7 @@ async function handleWorkStart(db: D1Database, chatId: string, userId: string, l
       .run()
     
     const time = new Date().toLocaleTimeString()
-    return formatMessage(lang.responses.work_started, { time })
+    return formatMessage(lang.responses.work_started, { name: userName, time })
     
   } catch (error) {
     console.error('上班打卡错误:', error)
@@ -418,6 +425,13 @@ async function handleWorkEnd(db: D1Database, chatId: string, userId: string, lan
   try {
     const today = new Date().toISOString().split('T')[0]
     
+    // 获取用户名
+    const member = await db
+      .prepare('SELECT first_name FROM group_members WHERE chat_id = ? AND user_id = ?')
+      .bind(chatId, userId)
+      .first()
+    const userName = member?.first_name || 'Unknown'
+    
     // 检查是否已经上班
     const workStart = await db
       .prepare('SELECT * FROM enhanced_attendance_records WHERE chat_id = ? AND user_id = ? AND activity_code = "work" AND action_type = "start" AND DATE(recorded_at) = ?')
@@ -425,7 +439,7 @@ async function handleWorkEnd(db: D1Database, chatId: string, userId: string, lan
       .first()
     
     if (!workStart) {
-      return lang.responses.must_start_work_first
+      return formatMessage(lang.responses.must_start_work_first, { name: userName })
     }
     
     // 检查是否已经下班
@@ -436,7 +450,7 @@ async function handleWorkEnd(db: D1Database, chatId: string, userId: string, lan
     
     if (workEnd) {
       const time = new Date(workEnd.recorded_at as string).toLocaleTimeString()
-      return formatMessage(lang.responses.already_ended, { time })
+      return formatMessage(lang.responses.already_ended, { name: userName, time })
     }
     
     // 记录下班
@@ -455,7 +469,7 @@ async function handleWorkEnd(db: D1Database, chatId: string, userId: string, lan
     const durationText = hours > 0 ? `${hours}${lang.time.hours}${minutes}${lang.time.minutes}` : `${minutes}${lang.time.minutes}`
     
     const time = endTime.toLocaleTimeString()
-    return formatMessage(lang.responses.work_ended, { time, duration: durationText })
+    return formatMessage(lang.responses.work_ended, { name: userName, time, duration: durationText })
     
   } catch (error) {
     console.error('下班打卡错误:', error)
@@ -468,6 +482,13 @@ async function handleActivityStart(db: D1Database, chatId: string, userId: strin
   try {
     const today = new Date().toISOString().split('T')[0]
     
+    // 获取用户名
+    const member = await db
+      .prepare('SELECT first_name FROM group_members WHERE chat_id = ? AND user_id = ?')
+      .bind(chatId, userId)
+      .first()
+    const userName = member?.first_name || 'Unknown'
+    
     // 检查是否已经上班
     const workStart = await db
       .prepare('SELECT * FROM enhanced_attendance_records WHERE chat_id = ? AND user_id = ? AND activity_code = "work" AND action_type = "start" AND DATE(recorded_at) = ?')
@@ -475,7 +496,7 @@ async function handleActivityStart(db: D1Database, chatId: string, userId: strin
       .first()
     
     if (!workStart) {
-      return lang.responses.must_start_work_first
+      return formatMessage(lang.responses.must_start_work_first, { name: userName })
     }
     
     // 检查是否有未结束的活动
@@ -532,7 +553,7 @@ async function handleActivityStart(db: D1Database, chatId: string, userId: strin
     const activityName = lang.activities[activityCode as keyof typeof lang.activities] || activityCode
     const time = new Date().toLocaleTimeString()
     
-    return formatMessage(lang.responses.activity_started, { emoji, activity: activityName, time })
+    return formatMessage(lang.responses.activity_started, { name: userName, emoji, activity: activityName, time })
     
   } catch (error) {
     console.error('活动开始错误:', error)
@@ -544,6 +565,13 @@ async function handleActivityStart(db: D1Database, chatId: string, userId: strin
 async function handleBackToWork(db: D1Database, chatId: string, userId: string, lang: any): Promise<string> {
   try {
     const today = new Date().toISOString().split('T')[0]
+    
+    // 获取用户名
+    const member = await db
+      .prepare('SELECT first_name FROM group_members WHERE chat_id = ? AND user_id = ?')
+      .bind(chatId, userId)
+      .first()
+    const userName = member?.first_name || 'Unknown'
     
     // 查找未结束的活动
     const ongoingActivity = await db
@@ -566,7 +594,7 @@ async function handleBackToWork(db: D1Database, chatId: string, userId: string, 
       .first()
     
     if (!ongoingActivity) {
-      return lang.responses.already_back
+      return formatMessage(lang.responses.already_back, { name: userName })
     }
     
     // 结束当前活动
@@ -580,7 +608,7 @@ async function handleBackToWork(db: D1Database, chatId: string, userId: string, 
       .run()
     
     const time = new Date().toLocaleTimeString()
-    return formatMessage(lang.responses.back_to_work, { time })
+    return formatMessage(lang.responses.back_to_work, { name: userName, time })
     
   } catch (error) {
     console.error('回到工作错误:', error)
