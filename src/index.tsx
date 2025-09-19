@@ -1,6 +1,17 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { getLanguage, formatMessage } from './languages'
+import { 
+  startToiletBreak, 
+  endToiletBreak, 
+  getEmployeeDailyDetails,
+  getGroupRealTimeStatus,
+  generateShiftSchedule,
+  checkTimeoutAlerts,
+  getCurrentShift,
+  isInMealWindow
+} from './nightshift'
+import { handleAdminCommands } from './admin-commands'
 
 // 定义环境绑定类型
 type Bindings = {
@@ -195,6 +206,14 @@ async function handleGroupMessage(
   // 检查管理员权限
   const isAdmin = await isGroupAdmin(db, botToken, chatId, userId)
   
+  // 处理夜班管理员命令
+  if (isAdmin) {
+    const adminResponse = await handleAdminCommands(db, chatId, text, lang)
+    if (adminResponse) {
+      return adminResponse
+    }
+  }
+  
   // 处理管理员设置命令
   if (isAdmin && text.startsWith('设置')) {
     return await handleAdminSettings(db, chatId, text, lang)
@@ -309,9 +328,9 @@ async function handleAttendanceCommand(db: D1Database, chatId: string, userId: s
     return await handleActivityStart(db, chatId, userId, 'eat', lang)
   }
   
-  // 厕所
+  // 厕所 - 使用夜班系统
   if (lang.commands.wc.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
-    return await handleActivityStart(db, chatId, userId, 'wc', lang)
+    return await startToiletBreak(db, chatId, userId, lang)
   }
   
   // 抽烟
@@ -324,14 +343,34 @@ async function handleAttendanceCommand(db: D1Database, chatId: string, userId: s
     return await handleActivityStart(db, chatId, userId, 'other', lang)
   }
   
-  // 回座
+  // 回座 - 处理厕所和其他活动结束
   if (lang.commands.back.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
+    // 检查是否在厕所
+    const currentStatus = await db
+      .prepare('SELECT * FROM real_time_status WHERE chat_id = ? AND user_id = ?')
+      .bind(chatId, userId)
+      .first() as any
+    
+    if (currentStatus?.current_status === 'toilet') {
+      return await endToiletBreak(db, chatId, userId, lang)
+    }
+    
     return await handleBackToWork(db, chatId, userId, lang)
   }
   
   // 查询
   if (lang.commands.query.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
     return await handleQueryRecords(db, chatId, userId, lang)
+  }
+  
+  // 休息
+  if (lang.commands.rest && lang.commands.rest.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
+    return await handleActivityStart(db, chatId, userId, 'rest', lang)
+  }
+  
+  // 班次信息
+  if (lang.commands.shift_info && lang.commands.shift_info.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
+    return generateShiftSchedule()
   }
   
   // 帮助

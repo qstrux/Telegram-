@@ -45,6 +45,13 @@ export interface LanguagePack {
     settings_updated: string
     invalid_format: string
     database_error: string
+    toilet_limit_exceeded: string
+    already_in_toilet: string
+    toilet_started: string
+    toilet_ended: string
+    toilet_not_started: string
+    toilet_overtime: string
+    shift_schedule: string
   }
   activities: {
     work: string
@@ -54,6 +61,9 @@ export interface LanguagePack {
     smoke: string
     other: string
     back: string
+    rest: string
+    go_eat: string
+    go_toilet: string
   }
   status: {
     working: string
@@ -63,6 +73,8 @@ export interface LanguagePack {
     in_restroom: string
     smoking: string
     other_activity: string
+    resting: string
+    in_toilet: string
   }
   time: {
     hours: string
@@ -134,11 +146,13 @@ export const zh: LanguagePack = {
   commands: {
     start_work: ['上班', '开始工作', '到岗', '/work'],
     end_work: ['下班', '结束工作', '离岗', '/off'],
-    eat: ['吃饭', '用餐', '/eat'],
-    wc: ['上厕所', '洗手间', '厕所', '/wc'],
+    eat: ['吃饭', '用餐', '去吃饭', '/eat'],
+    wc: ['上厕所', '洗手间', '厕所', '去厕所', '/wc'],
     smoke: ['抽烟', '吸烟', '休息', '/smoke'],
     other: ['其他', '/other'],
     back: ['回座', '回', '回到工作', '/back'],
+    rest: ['休息', '休息中', '/rest'],
+    shift_info: ['班次', '时间表', '班次表', '/shift'],
     query: ['查询', '统计', '记录', '/query'],
     help: ['帮助', '/help', '/帮助'],
     stats: ['统计', '/stats']
@@ -166,7 +180,14 @@ export const zh: LanguagePack = {
     group_ready: '✅ 群组已准备就绪，可以开始使用机器人',
     settings_updated: '✅ 设置更新成功',
     invalid_format: '❌ 格式错误，请检查命令格式',
-    database_error: '❌ 数据库错误，请稍后重试'
+    database_error: '❌ 数据库错误，请稍后重试',
+    toilet_limit_exceeded: '❌ 今日厕所次数已达上限({count}/{max_count}次)',
+    already_in_toilet: '❌ 您已经在厕所中，请先发送"回"结束',
+    toilet_started: '🚽 厕所打卡成功！\n剩余次数: {remaining}次\n建议时长: ≤{max_duration}分钟',
+    toilet_ended: '💺 厕所打卡结束，用时{duration}分钟',
+    toilet_not_started: '❌ 您还没有开始厕所打卡',
+    toilet_overtime: '超时{duration}分钟，建议控制在{max_duration}分钟内',
+    shift_schedule: '📅 班次时间表'
   },
 
   activities: {
@@ -176,7 +197,10 @@ export const zh: LanguagePack = {
     wc: '洗手间',
     smoke: '抽烟',
     other: '其他活动',
-    back: '工作'
+    back: '工作',
+    rest: '休息',
+    go_eat: '去吃饭',
+    go_toilet: '上厕所'
   },
 
   status: {
@@ -186,7 +210,9 @@ export const zh: LanguagePack = {
     eating: '用餐中',
     in_restroom: '洗手间',
     smoking: '抽烟中',
-    other_activity: '其他活动中'
+    other_activity: '其他活动中',
+    resting: '休息中',
+    in_toilet: '厕所中'
   },
 
   time: {
