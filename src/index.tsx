@@ -61,15 +61,343 @@ const app = new Hono<{ Bindings: Bindings }>()
 // 启用CORS
 app.use('/api/*', cors())
 
-// 服务静态文件
-import { serveStatic } from 'hono/cloudflare-workers'
-app.use('/admin.html', serveStatic({ root: './public' }))
-app.use('/guide.html', serveStatic({ root: './public' }))
-app.use('/static/*', serveStatic({ root: './public' }))
+// 管理面板和使用指南页面直接返回HTML
+app.get('/admin', async (c) => {
+  const adminHtml = `
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>夜班考勤管理后台</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/axios@1.6.0/dist/axios.min.js"></script>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <div class="container mx-auto px-4 py-8">
+        <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+            <div class="text-center">
+                <h1 class="text-3xl font-bold text-gray-800 mb-2">
+                    <i class="fas fa-moon mr-2 text-blue-500"></i>
+                    夜班考勤管理系统
+                </h1>
+                <p class="text-gray-600">实时监控·数据统计·报表导出</p>
+                <div class="mt-4">
+                    <span class="bg-green-100 text-green-800 px-4 py-2 rounded-full">
+                        <i class="fas fa-heartbeat mr-2"></i>系统运行正常
+                    </span>
+                </div>
+            </div>
+        </div>
+        
+        <div class="grid md:grid-cols-3 gap-6 mb-6">
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h2 class="text-xl font-semibold text-gray-800 mb-4">
+                    <i class="fas fa-clock mr-2 text-purple-500"></i>班次信息
+                </h2>
+                <div class="space-y-3">
+                    <div class="border-l-4 border-blue-500 pl-3">
+                        <div class="font-semibold text-blue-700">上半场</div>
+                        <div class="text-sm text-gray-600">20:00 - 03:30 (次日)</div>
+                    </div>
+                    <div class="border-l-4 border-green-500 pl-3">
+                        <div class="font-semibold text-green-700">下半场</div>
+                        <div class="text-sm text-gray-600">05:45 - 09:00</div>
+                    </div>
+                    <div class="border-l-4 border-orange-500 pl-3">
+                        <div class="font-semibold text-orange-700">休息时间</div>
+                        <div class="text-sm text-gray-600">03:30 - 05:45</div>
+                    </div>
+                    <div class="border-l-4 border-yellow-500 pl-3">
+                        <div class="font-semibold text-yellow-700">用餐窗口</div>
+                        <div class="text-sm text-gray-600">22:30 - 22:50</div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h2 class="text-xl font-semibold text-gray-800 mb-4">
+                    <i class="fas fa-cog mr-2 text-orange-500"></i>系统配置
+                </h2>
+                <div class="space-y-3">
+                    <button onclick="initData()" class="w-full bg-green-500 text-white py-2 px-4 rounded hover:bg-green-600">
+                        <i class="fas fa-database mr-2"></i>初始化数据
+                    </button>
+                    <button onclick="exportData()" class="w-full bg-blue-500 text-white py-2 px-4 rounded hover:bg-blue-600">
+                        <i class="fas fa-download mr-2"></i>导出报表
+                    </button>
+                    <div class="text-sm text-gray-600 mt-2">
+                        <strong>Webhook URL:</strong><br>
+                        <code class="bg-gray-100 px-2 py-1 rounded text-xs">${c.req.url.replace(/\/admin.*/, '')}/api/webhook</code>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h2 class="text-xl font-semibold text-gray-800 mb-4">
+                    <i class="fas fa-info mr-2 text-blue-500"></i>使用说明
+                </h2>
+                <div class="space-y-2 text-sm">
+                    <div><strong>员工打卡：</strong>上班、下班、上厕所、去吃饭、回</div>
+                    <div><strong>管理员命令：</strong></div>
+                    <div class="ml-2">• 查看 @用户名</div>
+                    <div class="ml-2">• 全组状态</div>
+                    <div class="ml-2">• 分配 用户名 上半场</div>
+                    <div class="mt-3">
+                        <a href="/guide" class="text-blue-600 hover:underline">查看详细使用指南</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="bg-white rounded-lg shadow-md p-6">
+            <h2 class="text-xl font-semibold text-gray-800 mb-4">
+                <i class="fas fa-chart-bar mr-2 text-green-500"></i>系统状态
+            </h2>
+            <div id="status-info" class="text-gray-600">
+                正在加载系统信息...
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        async function initData() {
+            try {
+                const response = await axios.post('/api/initialize-data');
+                if (response.data.success) {
+                    alert('✅ 数据初始化成功！\\n\\n' + 
+                          '活动类型: ' + response.data.initialized.activities + '个\\n' +
+                          '班次设置: ' + response.data.initialized.shifts + '个\\n' +
+                          '时间窗口: ' + response.data.initialized.time_windows + '个');
+                } else {
+                    alert('❌ 初始化失败: ' + response.data.error);
+                }
+            } catch (error) {
+                alert('❌ 初始化失败: ' + error.message);
+            }
+        }
+        
+        function exportData() {
+            const today = new Date().toISOString().split('T')[0];
+            const url = '/api/reports/csv?chatId=-1001234567890&startDate=' + today + '&endDate=' + today;
+            window.open(url, '_blank');
+        }
+        
+        // 加载系统状态
+        document.addEventListener('DOMContentLoaded', async function() {
+            try {
+                const response = await axios.get('/api/health');
+                document.getElementById('status-info').innerHTML = 
+                    '<div class="grid md:grid-cols-3 gap-4">' +
+                    '<div><strong>服务状态:</strong> <span class="text-green-600">✅ ' + response.data.status + '</span></div>' +
+                    '<div><strong>服务名称:</strong> ' + response.data.service + '</div>' +
+                    '<div><strong>更新时间:</strong> ' + new Date(response.data.timestamp).toLocaleString('zh-CN') + '</div>' +
+                    '</div>';
+            } catch (error) {
+                document.getElementById('status-info').innerHTML = 
+                    '<div class="text-red-600">❌ 无法获取系统状态</div>';
+            }
+        });
+    </script>
+</body>
+</html>
+  `
+  return c.html(adminHtml)
+})
 
-// 使用指南页面
-app.get('/guide', (c) => {
-  return c.redirect('/guide.html')
+app.get('/guide', async (c) => {
+  const guideHtml = `
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>夜班考勤系统使用指南</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" rel="stylesheet">
+</head>
+<body class="bg-gray-50">
+    <div class="container mx-auto px-4 py-8 max-w-4xl">
+        <div class="bg-white rounded-lg shadow-md p-8">
+            <h1 class="text-3xl font-bold text-center mb-8 text-gray-800">
+                <i class="fas fa-moon mr-2 text-blue-500"></i>
+                夜班考勤系统使用指南
+            </h1>
+
+            <div class="mb-8">
+                <h2 class="text-2xl font-semibold mb-4 text-gray-700 border-b-2 border-blue-500 pb-2">
+                    🚀 Telegram机器人设置
+                </h2>
+                <div class="bg-blue-50 rounded-lg p-4 mb-4">
+                    <div class="grid md:grid-cols-2 gap-4 text-sm">
+                        <div>
+                            <strong>Webhook URL：</strong>
+                            <code class="bg-white px-2 py-1 rounded">${c.req.url.replace(/\/guide.*/, '')}/api/webhook</code>
+                        </div>
+                        <div>
+                            <strong>系统状态：</strong>
+                            <span class="text-green-600">✅ 运行正常</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="space-y-4">
+                    <div class="border-l-4 border-green-500 pl-4">
+                        <h3 class="font-semibold text-lg">1. 创建机器人</h3>
+                        <p class="text-gray-700">在@BotFather中创建机器人并获取Token</p>
+                    </div>
+                    <div class="border-l-4 border-blue-500 pl-4">
+                        <h3 class="font-semibold text-lg">2. 设置Webhook</h3>
+                        <p class="text-gray-700">使用上方的Webhook URL配置机器人</p>
+                    </div>
+                    <div class="border-l-4 border-purple-500 pl-4">
+                        <h3 class="font-semibold text-lg">3. 加入群组</h3>
+                        <p class="text-gray-700">邀请机器人加入群组并设为管理员</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mb-8">
+                <h2 class="text-2xl font-semibold mb-4 text-gray-700 border-b-2 border-orange-500 pb-2">
+                    💬 打卡命令大全
+                </h2>
+                <div class="grid md:grid-cols-2 gap-6">
+                    <div>
+                        <h3 class="font-semibold text-lg mb-3 text-blue-700">基础打卡</h3>
+                        <div class="space-y-2 text-sm">
+                            <div class="bg-gray-50 p-2 rounded">
+                                <code class="font-mono">上班</code> - 开始工作
+                            </div>
+                            <div class="bg-gray-50 p-2 rounded">
+                                <code class="font-mono">下班</code> - 结束工作
+                            </div>
+                            <div class="bg-gray-50 p-2 rounded">
+                                <code class="font-mono">查询</code> - 查看记录
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div>
+                        <h3 class="font-semibold text-lg mb-3 text-purple-700">活动打卡</h3>
+                        <div class="space-y-2 text-sm">
+                            <div class="bg-gray-50 p-2 rounded">
+                                <code class="font-mono">去吃饭</code> - 用餐 (22:30-22:50)
+                            </div>
+                            <div class="bg-gray-50 p-2 rounded">
+                                <code class="font-mono">上厕所</code> - 厕所 (限3次/日)
+                            </div>
+                            <div class="bg-gray-50 p-2 rounded">
+                                <code class="font-mono">回</code> - 结束活动
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mb-8">
+                <h2 class="text-2xl font-semibold mb-4 text-gray-700 border-b-2 border-red-500 pb-2">
+                    👨‍💼 管理员命令
+                </h2>
+                <div class="bg-red-50 rounded-lg p-4">
+                    <div class="space-y-3">
+                        <div>
+                            <code class="bg-white px-2 py-1 rounded font-mono">查看 @用户名</code>
+                            <span class="ml-3 text-gray-700">查看员工当日详情</span>
+                        </div>
+                        <div>
+                            <code class="bg-white px-2 py-1 rounded font-mono">全组状态</code>
+                            <span class="ml-3 text-gray-700">查看所有员工实时状态</span>
+                        </div>
+                        <div>
+                            <code class="bg-white px-2 py-1 rounded font-mono">分配 用户名 上半场</code>
+                            <span class="ml-3 text-gray-700">分配员工班次</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mb-8">
+                <h2 class="text-2xl font-semibold mb-4 text-gray-700 border-b-2 border-indigo-500 pb-2">
+                    🌙 夜班制度
+                </h2>
+                <div class="grid md:grid-cols-2 gap-6">
+                    <div class="space-y-4">
+                        <div class="border border-blue-300 rounded-lg p-4 bg-blue-50">
+                            <h3 class="font-semibold text-blue-800">上半场</h3>
+                            <p class="text-blue-700">20:00 - 03:30 (次日)</p>
+                        </div>
+                        <div class="border border-green-300 rounded-lg p-4 bg-green-50">
+                            <h3 class="font-semibold text-green-800">下半场</h3>
+                            <p class="text-green-700">05:45 - 09:00</p>
+                        </div>
+                    </div>
+                    <div class="space-y-4">
+                        <div class="border border-orange-300 rounded-lg p-4 bg-orange-50">
+                            <h3 class="font-semibold text-orange-800">休息时间</h3>
+                            <p class="text-orange-700">03:30 - 05:45</p>
+                        </div>
+                        <div class="border border-yellow-300 rounded-lg p-4 bg-yellow-50">
+                            <h3 class="font-semibold text-yellow-800">用餐窗口</h3>
+                            <p class="text-yellow-700">22:30 - 22:50</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mb-8">
+                <h2 class="text-2xl font-semibold mb-4 text-gray-700 border-b-2 border-yellow-500 pb-2">
+                    🚽 厕所限制规定
+                </h2>
+                <div class="bg-yellow-50 rounded-lg p-4 border border-yellow-200">
+                    <div class="grid md:grid-cols-3 gap-4 text-center">
+                        <div>
+                            <i class="fas fa-hashtag text-2xl text-yellow-600 mb-2 block"></i>
+                            <div class="font-semibold">每日限制</div>
+                            <div class="text-yellow-800">最多3次</div>
+                        </div>
+                        <div>
+                            <i class="fas fa-clock text-2xl text-yellow-600 mb-2 block"></i>
+                            <div class="font-semibold">单次时长</div>
+                            <div class="text-yellow-800">建议≤15分钟</div>
+                        </div>
+                        <div>
+                            <i class="fas fa-bell text-2xl text-yellow-600 mb-2 block"></i>
+                            <div class="font-semibold">超时提醒</div>
+                            <div class="text-yellow-800">自动警告</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="text-center bg-blue-50 rounded-lg p-6">
+                <h2 class="text-xl font-semibold mb-2 text-blue-800">
+                    <i class="fas fa-headset mr-2"></i>系统管理
+                </h2>
+                <p class="text-blue-700 mb-4">夜班考勤系统 v2.1 - 专业版</p>
+                <div class="flex justify-center space-x-4 text-sm">
+                    <a href="/admin" class="bg-blue-500 text-white px-4 py-2 rounded hover:bg-blue-600">
+                        <i class="fas fa-cog mr-2"></i>管理后台
+                    </a>
+                    <a href="/api/health" class="bg-green-500 text-white px-4 py-2 rounded hover:bg-green-600" target="_blank">
+                        <i class="fas fa-heartbeat mr-2"></i>系统状态
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
+  `
+  return c.html(guideHtml)
+})
+
+// Webhook GET请求处理（用于测试）
+app.get('/api/webhook', (c) => {
+  return c.json({
+    status: 'ready',
+    message: 'Telegram Webhook endpoint is ready',
+    timestamp: new Date().toISOString()
+  })
 })
 
 // Telegram Webhook处理
