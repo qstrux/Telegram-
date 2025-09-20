@@ -144,18 +144,21 @@ export const zh: LanguagePack = {
   },
 
   commands: {
-    start_work: ['上班', '开始工作', '到岗', '/work'],
-    end_work: ['下班', '结束工作', '离岗', '/off'],
-    eat: ['吃饭', '用餐', '去吃饭', '/eat'],
-    wc: ['上厕所', '洗手间', '厕所', '去厕所', '/wc'],
-    smoke: ['抽烟', '吸烟', '休息', '/smoke'],
+    start_work: ['上班', '开始工作', '到岗', '工作', '打卡', '/work'],
+    end_work: ['下班', '结束工作', '离岗', '下班了', '/off'],
+    eat: ['吃饭', '用餐', '去吃饭', '吃饭了', '/eat', '/meal'],
+    wc: ['上厕所', '洗手间', '厕所', '去厕所', '厕所了', '/wc', '/toilet'],
+    smoke: ['抽烟', '吸烟', '/smoke'],
     other: ['其他', '/other'],
-    back: ['回座', '回', '回到工作', '/back'],
-    rest: ['休息', '休息中', '/rest'],
-    shift_info: ['班次', '时间表', '班次表', '/shift'],
-    query: ['查询', '统计', '记录', '/query'],
-    help: ['帮助', '/help', '/帮助'],
-    stats: ['统计', '/stats']
+    back: ['回座', '回', '回到工作', '回来', '回来了', '/back'],
+    rest: ['休息', '休息中', '睡觉', '/rest'],
+    shift_info: ['班次', '时间表', '班次表', '当前班次', '/shift'],
+    query: ['查询', '统计', '记录', '状态', '今日状态', '/query', '/status'],
+    help: ['帮助', '使用说明', '/help', '/帮助'],
+    stats: ['统计', '数据统计', '/stats'],
+    keyboard: ['键盘', '快捷键盘', '按钮', '/keyboard'],
+    admin: ['管理', '后台', '管理员', '/admin'],
+    export: ['导出', '数据导出', '导出数据', '/export']
   },
 
   responses: {

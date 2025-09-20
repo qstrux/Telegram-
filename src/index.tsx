@@ -12,6 +12,24 @@ import {
   isInMealWindow
 } from './nightshift'
 import { handleAdminCommands } from './admin-commands'
+import { 
+  requestLeave,
+  returnToWork,
+  getCurrentLeavingCount,
+  getLiveLeaveStatus
+} from './leave-system'
+import {
+  submitLeaveRequest,
+  getPendingLeaveRequests,
+  approveLeaveRequest,
+  rejectLeaveRequest,
+  createLeaveRequestTable
+} from './leave-request'
+import {
+  generateRealtimeStatusReport,
+  generateDailyAttendanceReport,
+  generateEmployeeStatsReport
+} from './report-generator'
 
 // 定义环境绑定类型
 type Bindings = {
@@ -476,7 +494,32 @@ async function handlePrivateMessage(
   const lang = getLanguage(userLang.startsWith('zh') ? 'zh' : userLang)
   
   if (text === '/start') {
-    return lang.welcome
+    const currentShift = await getCurrentShift()
+    const shiftInfo = currentShift ? `\n🕐 当前班次：${currentShift.name} (${currentShift.start_time}-${currentShift.end_time})` : ''
+    
+    return `🌙 *夜班考勤管理系统*
+
+👋 欢迎 ${fullName}！${shiftInfo}
+
+⚡ *快捷打卡* - 直接发送文字：
+🏢 \`上班\` - 开始工作
+🏠 \`下班\` - 结束工作  
+🍽️ \`去吃饭\` - 吃饭打卡 (22:30-22:50)
+💺 \`回\` - 回到工作
+🚽 \`上厕所\` - 厕所打卡 (限3次/日)
+😴 \`休息\` - 休息打卡 (03:30-05:45)
+
+📊 *查询统计*：
+• \`状态\` - 今日个人状态
+• \`班次\` - 当前班次信息
+• \`帮助\` - 使用说明
+
+👑 *管理功能* (管理员)：
+• \`查看 用户名\` - 员工详情
+• \`群组状态\` - 实时状态
+• \`导出数据\` - 统计报表
+
+💡 发送 \`键盘\` 获取快捷按钮界面`
   }
   
   if (text === '/manual_zh') {
@@ -667,14 +710,14 @@ async function handleAttendanceCommand(db: D1Database, chatId: string, userId: s
     return await handleActivityStart(db, chatId, userId, 'eat', lang)
   }
   
-  // 厕所 - 使用夜班系统
+  // 厕所 - 使用新的离开工位系统
   if (lang.commands.wc.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
-    return await startToiletBreak(db, chatId, userId, lang)
+    return await requestLeave(db, chatId, userId, 'toilet', lang)
   }
   
-  // 抽烟
+  // 抽烟 - 使用新的离开工位系统
   if (lang.commands.smoke.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
-    return await handleActivityStart(db, chatId, userId, 'smoke', lang)
+    return await requestLeave(db, chatId, userId, 'smoke', lang)
   }
   
   // 其他
@@ -682,18 +725,20 @@ async function handleAttendanceCommand(db: D1Database, chatId: string, userId: s
     return await handleActivityStart(db, chatId, userId, 'other', lang)
   }
   
-  // 回座 - 处理厕所和其他活动结束
+  // 回座 - 使用新的返回工位系统
   if (lang.commands.back.some((cmd: string) => lowText.includes(cmd.toLowerCase()))) {
-    // 检查是否在厕所
+    // 检查用户当前状态
     const currentStatus = await db
       .prepare('SELECT * FROM real_time_status WHERE chat_id = ? AND user_id = ?')
       .bind(chatId, userId)
       .first() as any
     
-    if (currentStatus?.current_status === 'toilet') {
-      return await endToiletBreak(db, chatId, userId, lang)
+    // 如果是离开工位状态，使用新的返回系统
+    if (currentStatus && ['toilet', 'smoke', 'other'].includes(currentStatus.current_status)) {
+      return await returnToWork(db, chatId, userId, lang)
     }
     
+    // 否则使用原有的回座逻辑
     return await handleBackToWork(db, chatId, userId, lang)
   }
   
@@ -717,7 +762,271 @@ async function handleAttendanceCommand(db: D1Database, chatId: string, userId: s
     return lang.help.title + '\n\n' + lang.help.basic_commands
   }
   
+  // 键盘
+  if (text === '键盘' || text === '/keyboard' || lowText.includes('keyboard')) {
+    return await generateKeyboardInterface(db, chatId, userId, lang)
+  }
+  
+  // 状态查询
+  if (text === '状态' || text === '/status' || lowText.includes('状态')) {
+    return await getEmployeeDailyDetails(db, chatId, userId, new Date().toISOString().split('T')[0])
+  }
+  
+  // 管理员功能
+  if (text === '后台' || text === '/admin' || text === '管理' || text === '管理员') {
+    const isAdmin = await checkAdminPermission(db, chatId, userId)
+    if (!isAdmin) {
+      return '❌ 您没有管理员权限'
+    }
+    return `👑 *管理员后台*
+
+📊 *实时数据*：
+• \`实时状态\` - 查看所有员工实时状态
+• \`离开状态\` - 查看当前离开工位情况
+• \`查看 用户名\` - 查看指定员工详细信息
+
+📈 *报表生成*：
+• \`考勤表\` - 生成每日考勤报表
+• \`考勤表 日期\` - 生成指定日期报表
+• \`统计 用户名\` - 生成员工个人统计
+
+📝 *请假管理*：
+• \`审批\` - 查看待审批请假申请
+• \`批准 申请号\` - 批准请假申请
+• \`拒绝 申请号 原因\` - 拒绝请假申请
+
+⚙️ *系统设置*：
+• \`设置工作时间 开始时间 结束时间\`
+• \`设置限制 活动 次数 时长\`
+
+💡 使用示例：
+\`查看 张三\` - 查看张三今日数据
+\`考勤表 2024-09-20\` - 指定日期报表
+\`批准 123\` - 批准申请单#123`
+  }
+  
+  // 实时状态 (管理员)
+  if (text === '实时状态' || text === '/live_status') {
+    const isAdmin = await checkAdminPermission(db, chatId, userId)
+    if (!isAdmin) {
+      return '❌ 您没有管理员权限'
+    }
+    return await generateRealtimeStatusReport(db, chatId)
+  }
+  
+  // 离开状态 (管理员)
+  if (text === '离开状态' || text === '/leave_status') {
+    const isAdmin = await checkAdminPermission(db, chatId, userId)
+    if (!isAdmin) {
+      return '❌ 您没有管理员权限'
+    }
+    return await getLiveLeaveStatus(db, chatId)
+  }
+  
+  // 考勤表 (管理员)
+  if (text.startsWith('考勤表') || text.startsWith('/attendance_sheet')) {
+    const isAdmin = await checkAdminPermission(db, chatId, userId)
+    if (!isAdmin) {
+      return '❌ 您没有管理员权限'
+    }
+    const parts = text.split(' ')
+    const targetDate = parts.length > 1 ? parts[1] : undefined
+    return await generateDailyAttendanceReport(db, chatId, targetDate)
+  }
+  
+  // 员工统计 (管理员)  
+  if (text.startsWith('统计 ') || text.startsWith('/statistics ')) {
+    const isAdmin = await checkAdminPermission(db, chatId, userId)
+    if (!isAdmin) {
+      return '❌ 您没有管理员权限'
+    }
+    const parts = text.split(' ')
+    if (parts.length < 2) {
+      return '❌ 请指定用户名，格式：统计 用户名'
+    }
+    const targetUser = parts[1]
+    // 查找用户ID
+    const user = await db
+      .prepare('SELECT user_id FROM group_members WHERE chat_id = ? AND first_name = ?')
+      .bind(chatId, targetUser)
+      .first()
+    
+    if (!user) {
+      return `❌ 未找到用户 "${targetUser}"`
+    }
+    
+    const endDate = new Date().toISOString().split('T')[0]
+    const startDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0] // 30天前
+    
+    return await generateEmployeeStatsReport(db, chatId, user.user_id as string, startDate, endDate)
+  }
+  
+  // 离开工位
+  if (text === '离开' || text === '/leave' || text === '离开工位') {
+    return await requestLeave(db, chatId, userId, 'other', lang)
+  }
+  
+  // 事假申请
+  if (text.startsWith('事假') || text.startsWith('/personal_leave')) {
+    const parts = text.split(' ')
+    if (parts.length < 3) {
+      return `📝 *事假申请格式*
+
+💡 使用方法：
+\`事假 日期 原因\` - 半天事假
+\`事假 开始日期 结束日期 原因\` - 多天事假
+
+📅 示例：
+• \`事假 2024-09-21 家庭事务\`
+• \`事假 2024-09-21 2024-09-22 办理证件\`
+
+💡 申请后等待管理员审批`
+    }
+    
+    if (parts.length === 3) {
+      // 半天事假
+      const date = parts[1]
+      const reason = parts[2]
+      return await submitLeaveRequest(db, chatId, userId, 'personal', 'half_first', date, reason)
+    } else if (parts.length === 4) {
+      // 多天事假
+      const startDate = parts[1] 
+      const endDate = parts[2]
+      const reason = parts[3]
+      return await submitLeaveRequest(db, chatId, userId, 'personal', 'multiple_days', startDate, reason, endDate)
+    }
+  }
+  
+  // 病假申请
+  if (text.startsWith('病假') || text.startsWith('/sick_leave')) {
+    const parts = text.split(' ')
+    if (parts.length < 3) {
+      return `🏥 *病假申请格式*
+
+💡 使用方法：
+\`病假 日期 原因\` - 半天病假
+\`病假 开始日期 结束日期 原因\` - 多天病假
+
+📅 示例：
+• \`病假 2024-09-21 感冒发烧\`
+• \`病假 2024-09-21 2024-09-23 住院治疗\`
+
+💡 申请后等待管理员审批`
+    }
+    
+    if (parts.length === 3) {
+      const date = parts[1]
+      const reason = parts[2]
+      return await submitLeaveRequest(db, chatId, userId, 'sick', 'half_first', date, reason)
+    } else if (parts.length === 4) {
+      const startDate = parts[1]
+      const endDate = parts[2] 
+      const reason = parts[3]
+      return await submitLeaveRequest(db, chatId, userId, 'sick', 'multiple_days', startDate, reason, endDate)
+    }
+  }
+  
+  // 请假审批 (管理员)
+  if (text === '审批' || text === '/approve') {
+    const isAdmin = await checkAdminPermission(db, chatId, userId)
+    if (!isAdmin) {
+      return '❌ 您没有管理员权限'
+    }
+    return await getPendingLeaveRequests(db, chatId)
+  }
+  
+  // 批准请假 (管理员)
+  if (text.startsWith('批准 ') || text.startsWith('/approve_')) {
+    const isAdmin = await checkAdminPermission(db, chatId, userId)
+    if (!isAdmin) {
+      return '❌ 您没有管理员权限'
+    }
+    
+    const requestId = text.startsWith('/approve_') 
+      ? parseInt(text.replace('/approve_', ''))
+      : parseInt(text.split(' ')[1])
+      
+    if (isNaN(requestId)) {
+      return '❌ 请提供有效的申请单号，格式：批准 123'
+    }
+    
+    return await approveLeaveRequest(db, chatId, userId, requestId)
+  }
+  
+  // 拒绝请假 (管理员)
+  if (text.startsWith('拒绝 ') || text.startsWith('/reject_')) {
+    const isAdmin = await checkAdminPermission(db, chatId, userId)
+    if (!isAdmin) {
+      return '❌ 您没有管理员权限'
+    }
+    
+    let requestId: number
+    let rejectReason: string
+    
+    if (text.startsWith('/reject_')) {
+      const parts = text.split(' ')
+      requestId = parseInt(parts[0].replace('/reject_', ''))
+      rejectReason = parts.slice(1).join(' ') || '未提供原因'
+    } else {
+      const parts = text.split(' ')
+      if (parts.length < 3) {
+        return '❌ 请提供申请单号和拒绝原因，格式：拒绝 123 原因说明'
+      }
+      requestId = parseInt(parts[1])
+      rejectReason = parts.slice(2).join(' ')
+    }
+    
+    if (isNaN(requestId)) {
+      return '❌ 请提供有效的申请单号'
+    }
+    
+    return await rejectLeaveRequest(db, chatId, userId, requestId, rejectReason)
+  }
+  
   return ''
+}
+
+// 生成键盘界面
+async function generateKeyboardInterface(db: D1Database, chatId: string, userId: string, lang: any): Promise<string> {
+  const currentShift = await getCurrentShift()
+  const shiftInfo = currentShift ? `🕐 ${currentShift.name} (${currentShift.start_time}-${currentShift.end_time})` : '⏰ 非工作时间'
+  
+  // 检查用户当前状态
+  const currentStatus = await db
+    .prepare('SELECT * FROM real_time_status WHERE chat_id = ? AND user_id = ?')
+    .bind(chatId, userId)
+    .first() as any
+    
+  const status = currentStatus?.current_status || 'offline'
+  const statusText = {
+    'working': '🏢 工作中',
+    'eating': '🍽️ 吃饭中', 
+    'toilet': '🚽 厕所中',
+    'resting': '😴 休息中',
+    'offline': '📴 离线'
+  }[status] || '📴 离线'
+  
+  return `⌨️ *快捷键盘界面*
+
+📊 *当前状态*: ${statusText}
+${shiftInfo}
+
+🔸 *基础打卡*
+🏢 上班    🏠 下班    📊 状态
+
+🔸 *活动打卡*  
+🍽️ 去吃饭    🚽 上厕所    💺 回
+😴 休息      📱 其他      🚬 抽烟
+
+🔸 *查询统计*
+📈 今日    📅 本周    📆 本月
+⏰ 班次    ❓ 帮助    ⚙️ 设置
+
+🔸 *管理功能* (管理员专用)
+👥 群组状态    📋 员工详情    📊 数据导出
+⚙️ 群组设置    🔧 系统配置    📤 报表导出
+
+💡 *使用方法*: 直接发送上方文字即可快速打卡！`
 }
 
 // 处理上班打卡
@@ -1798,6 +2107,9 @@ app.get('/', (c) => {
                             <a href="/admin" class="inline-block bg-green-500 text-white px-6 py-3 rounded-lg hover:bg-green-600 transition-colors">
                                 <i class="fas fa-cog mr-2"></i>管理后台
                             </a>
+                            <a href="/webhook-helper" class="inline-block bg-orange-500 text-white px-6 py-3 rounded-lg hover:bg-orange-600 transition-colors">
+                                <i class="fas fa-link mr-2"></i>Webhook 更新
+                            </a>
                             <a href="/api/health" class="inline-block bg-purple-500 text-white px-6 py-3 rounded-lg hover:bg-purple-600 transition-colors" target="_blank">
                                 <i class="fas fa-heartbeat mr-2"></i>系统状态
                             </a>
@@ -1809,6 +2121,143 @@ app.get('/', (c) => {
     </body>
     </html>
   `)
+})
+
+// Webhook update helper page
+app.get('/webhook-helper', (c) => {
+  const currentUrl = 'https://3000-ibjhpgd3kdh2pxf22zf7w-6532622b.e2b.dev/api/webhook'
+  
+  return c.html(`
+    <!DOCTYPE html>
+    <html lang="zh">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Telegram Bot Webhook 更新助手</title>
+        <script src="https://cdn.tailwindcss.com"></script>
+    </head>
+    <body class="bg-gray-100 p-8">
+        <div class="max-w-2xl mx-auto bg-white rounded-lg shadow-lg p-6">
+            <h1 class="text-2xl font-bold text-gray-800 mb-6">🤖 Telegram Bot Webhook 更新助手</h1>
+            
+            <div class="mb-6 p-4 bg-blue-50 border border-blue-200 rounded">
+                <h2 class="font-semibold text-blue-800">当前 Webhook URL:</h2>
+                <code class="text-sm bg-gray-100 p-2 rounded block mt-2">${currentUrl}</code>
+            </div>
+
+            <div class="mb-6">
+                <h2 class="text-lg font-semibold mb-3">方法一：自动更新 (推荐)</h2>
+                <div class="mb-4">
+                    <label class="block text-sm font-medium mb-2">输入您的 Bot Token:</label>
+                    <input type="password" id="botToken" placeholder="请输入bot token" class="w-full p-3 border rounded-lg">
+                </div>
+                <button onclick="updateWebhook()" class="bg-blue-500 text-white px-6 py-2 rounded-lg hover:bg-blue-600">
+                    🔄 自动更新 Webhook
+                </button>
+                <div id="result" class="mt-4"></div>
+            </div>
+
+            <div class="border-t pt-6">
+                <h2 class="text-lg font-semibold mb-3">方法二：手动更新</h2>
+                <ol class="list-decimal list-inside space-y-2 text-sm">
+                    <li>打开 Telegram，找到 @BotFather</li>
+                    <li>发送 <code>/setwebhook</code> 命令</li>
+                    <li>选择您的机器人</li>
+                    <li>输入新的 webhook URL: <code>${currentUrl}</code></li>
+                    <li>等待确认消息</li>
+                </ol>
+            </div>
+
+            <div class="mt-6 p-4 bg-yellow-50 border border-yellow-200 rounded">
+                <h3 class="font-semibold text-yellow-800 mb-2">✨ 新功能说明</h3>
+                <ul class="text-sm text-yellow-700 space-y-1">
+                    <li>• <strong>夜班考勤系统</strong>：支持上半场(20:00-03:30)和下半场(05:45-09:00)</li>
+                    <li>• <strong>吃饭时间管理</strong>：22:30-22:50 窗口期，使用"去吃饭"/"回"指令</li>
+                    <li>• <strong>厕所次数限制</strong>：每日最多3次，每次最长15分钟，超时自动提醒</li>
+                    <li>• <strong>休息期管理</strong>：03:30-05:45自动标记为"休息中"</li>
+                    <li>• <strong>管理功能</strong>：查看员工详情、实时群组状态、数据导出</li>
+                </ul>
+            </div>
+        </div>
+
+        <script>
+        async function updateWebhook() {
+            const token = document.getElementById('botToken').value;
+            const resultDiv = document.getElementById('result');
+            
+            if (!token) {
+                resultDiv.innerHTML = '<div class="p-3 bg-red-100 text-red-700 rounded">请输入 Bot Token</div>';
+                return;
+            }
+
+            resultDiv.innerHTML = '<div class="p-3 bg-blue-100 text-blue-700 rounded">🔄 正在更新 webhook...</div>';
+            
+            try {
+                const response = await fetch('/api/update-webhook', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token, webhook_url: '${currentUrl}' })
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    resultDiv.innerHTML = '<div class="p-3 bg-green-100 text-green-700 rounded">✅ Webhook 更新成功！现在可以测试新功能了。</div>';
+                } else {
+                    resultDiv.innerHTML = \`<div class="p-3 bg-red-100 text-red-700 rounded">❌ 更新失败: \${result.error}</div>\`;
+                }
+            } catch (error) {
+                resultDiv.innerHTML = \`<div class="p-3 bg-red-100 text-red-700 rounded">❌ 网络错误: \${error.message}</div>\`;
+            }
+        }
+        </script>
+    </body>
+    </html>
+  `)
+})
+
+// API endpoint for webhook update
+app.post('/api/update-webhook', async (c) => {
+  try {
+    const { token, webhook_url } = await c.req.json()
+    
+    if (!token || !webhook_url) {
+      return c.json({ success: false, error: 'Token 和 webhook URL 都是必需的' })
+    }
+
+    // 调用 Telegram Bot API 更新 webhook
+    const response = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        url: webhook_url,
+        drop_pending_updates: true  // 清除旧的待处理更新
+      })
+    })
+
+    const result = await response.json()
+
+    if (result.ok) {
+      return c.json({ 
+        success: true, 
+        message: 'Webhook 更新成功',
+        webhook_info: result.result 
+      })
+    } else {
+      return c.json({ 
+        success: false, 
+        error: result.description || '未知错误' 
+      })
+    }
+  } catch (error) {
+    console.error('Webhook更新错误:', error)
+    return c.json({ 
+      success: false, 
+      error: error instanceof Error ? error.message : '服务器错误'
+    })
+  }
 })
 
 export default app
