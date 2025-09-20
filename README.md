@@ -6,10 +6,12 @@
 - **特性**: 专业级功能、多语言支持、灵活设置、可视化管理、企业级安全
 
 ## 🌐 项目URL
-- **开发环境**: https://3000-ibjhpgd3kdh2pxf22zf7w-6532622b.e2b.dev
-- **健康检查**: https://3000-ibjhpgd3kdh2pxf22zf7w-6532622b.e2b.dev/api/health
-- **系统状态**: ✅ 夜班考勤系统运行正常 (含管理员功能)
-- **当前版本**: v2.0 - 夜班工作制专项版
+- **🚀 生产环境**: https://bf894459.project-166d455c-new.pages.dev
+- **📂 GitHub仓库**: https://github.com/qstrux/Telegram-
+- **🛠️ 开发环境**: https://3000-ibjhpgd3kdh2pxf22zf7w-6532622b.e2b.dev
+- **💚 健康检查**: https://bf894459.project-166d455c-new.pages.dev/api/health
+- **📊 系统状态**: ✅ 夜班考勤系统运行正常 (含管理员功能)
+- **🏷️ 当前版本**: v2.0.0 - 完整夜班考勤管理系统
 
 ## 🗄️ 数据架构
 - **数据模型**: 
@@ -185,11 +187,14 @@
 ## 🚀 部署状态
 - **平台**: Cloudflare Pages  
 - **状态**: ✅ 生产环境运行正常
+- **生产URL**: https://bf894459.project-166d455c-new.pages.dev
+- **GitHub仓库**: https://github.com/qstrux/Telegram-
 - **项目名称**: project-166d455c-new
 - **数据库**: ✅ D1数据库 (2d52bee0-19f8-4f36-add3-134ad0e1953e)
 - **Webhook**: ✅ 已修正到 /api/webhook 端点
-- **Telegram Bot**: ✅ @ClockInManagerBot (8360300306)
-- **最后部署**: 2025-09-19 02:42 (修复环境变量问题，机器人完全正常)
+- **Telegram Bot**: ✅ @ClockInManagerBot
+- **最后部署**: 2025-09-20 10:54 (完整夜班考勤系统v2.0.0)
+- **版本标签**: v2.0.0
 
 ## 🔧 环境配置
 
