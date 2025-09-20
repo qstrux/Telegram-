@@ -61,6 +61,17 @@ const app = new Hono<{ Bindings: Bindings }>()
 // 启用CORS
 app.use('/api/*', cors())
 
+// 服务静态文件
+import { serveStatic } from 'hono/cloudflare-workers'
+app.use('/admin.html', serveStatic({ root: './public' }))
+app.use('/guide.html', serveStatic({ root: './public' }))
+app.use('/static/*', serveStatic({ root: './public' }))
+
+// 使用指南页面
+app.get('/guide', (c) => {
+  return c.redirect('/guide.html')
+})
+
 // Telegram Webhook处理
 app.post('/api/webhook', async (c) => {
   try {
@@ -1251,6 +1262,79 @@ app.get('/admin', (c) => {
   return c.redirect('/admin.html')
 })
 
+// 初始化基础数据API
+app.post('/api/initialize-data', async (c) => {
+  try {
+    const { env } = c
+    
+    // 初始化活动类型
+    const activities = [
+      { code: 'work', name_zh: '工作', name_en: 'Work', name_vi: 'Làm việc', emoji: '🏢' },
+      { code: 'eat', name_zh: '用餐', name_en: 'Eat', name_vi: 'Ăn uống', emoji: '🍽️' },
+      { code: 'wc', name_zh: '厕所', name_en: 'Restroom', name_vi: 'Nhà vệ sinh', emoji: '🚽' },
+      { code: 'smoke', name_zh: '抽烟', name_en: 'Smoke', name_vi: 'Hút thuốc', emoji: '🚬' },
+      { code: 'other', name_zh: '其他', name_en: 'Other', name_vi: 'Khác', emoji: '📝' },
+      { code: 'rest', name_zh: '休息', name_en: 'Rest', name_vi: 'Nghỉ ngơi', emoji: '😴' }
+    ]
+    
+    for (const activity of activities) {
+      await env.DB
+        .prepare(`INSERT OR REPLACE INTO activity_types (code, name_zh, name_en, name_vi, emoji) VALUES (?, ?, ?, ?, ?)`)
+        .bind(activity.code, activity.name_zh, activity.name_en, activity.name_vi, activity.emoji)
+        .run()
+    }
+    
+    // 初始化班次时间表 (使用示例群组ID)
+    const defaultChatId = '-1001234567890'
+    const shifts = [
+      {
+        chat_id: defaultChatId,
+        name: '上半场',
+        start_time: '20:00',
+        end_time: '03:30',
+        is_cross_day: true
+      },
+      {
+        chat_id: defaultChatId, 
+        name: '下半场',
+        start_time: '05:45',
+        end_time: '09:00',
+        is_cross_day: false
+      }
+    ]
+    
+    for (const shift of shifts) {
+      await env.DB
+        .prepare(`INSERT OR REPLACE INTO shift_schedules (chat_id, shift_name, start_time, end_time, is_cross_day, is_active) VALUES (?, ?, ?, ?, ?, ?)`)
+        .bind(shift.chat_id, shift.name, shift.start_time, shift.end_time, shift.is_cross_day, true)
+        .run()
+    }
+    
+    // 初始化用餐时间窗口
+    await env.DB
+      .prepare(`INSERT OR REPLACE INTO time_windows (chat_id, window_name, activity_code, start_time, end_time, duration_minutes) VALUES (?, ?, ?, ?, ?, ?)`)
+      .bind(defaultChatId, '夜班用餐时间', 'eat', '22:30', '22:50', 20)
+      .run()
+    
+    return c.json({ 
+      success: true, 
+      message: '基础数据初始化完成',
+      initialized: {
+        activities: activities.length,
+        shifts: shifts.length,
+        time_windows: 1
+      }
+    })
+    
+  } catch (error) {
+    console.error('初始化数据错误:', error)
+    return c.json({ 
+      success: false, 
+      error: error.message || '初始化失败'
+    }, 500)
+  }
+})
+
 // 根路径显示系统信息
 app.get('/', (c) => {
   return c.html(`
@@ -1368,7 +1452,7 @@ app.get('/', (c) => {
                     </div>
                     
                     <div class="text-center">
-                        <div class="inline-flex items-center space-x-4">
+                        <div class="inline-flex items-center space-x-4 mb-6">
                             <span class="bg-green-100 text-green-800 px-4 py-2 rounded-full font-medium">
                                 <i class="fas fa-heartbeat mr-2"></i>系统运行正常
                             </span>
@@ -1378,6 +1462,17 @@ app.get('/', (c) => {
                             <span class="bg-purple-100 text-purple-800 px-4 py-2 rounded-full font-medium">
                                 <i class="fas fa-language mr-2"></i>多语言
                             </span>
+                        </div>
+                        <div class="space-x-4">
+                            <a href="/guide" class="inline-block bg-blue-500 text-white px-6 py-3 rounded-lg hover:bg-blue-600 transition-colors">
+                                <i class="fas fa-book mr-2"></i>使用指南
+                            </a>
+                            <a href="/admin" class="inline-block bg-green-500 text-white px-6 py-3 rounded-lg hover:bg-green-600 transition-colors">
+                                <i class="fas fa-cog mr-2"></i>管理后台
+                            </a>
+                            <a href="/api/health" class="inline-block bg-purple-500 text-white px-6 py-3 rounded-lg hover:bg-purple-600 transition-colors" target="_blank">
+                                <i class="fas fa-heartbeat mr-2"></i>系统状态
+                            </a>
                         </div>
                     </div>
                 </div>
